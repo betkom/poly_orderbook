@@ -2,7 +2,8 @@
 
 Record Polymarket order books on your laptop, archive them locally or to S3, and replay
 them in a visual explorer. No Railway, trading account, wallet, or API key is needed for
-Polymarket's public market feed. S3 is optional and uses your existing AWS credential chain.
+Polymarket's public market feed. S3 is optional; AWS keys load from the Git-ignored `.env`
+file beside `config.toml` (see `.env.example`).
 
 ## Try it without accounts
 

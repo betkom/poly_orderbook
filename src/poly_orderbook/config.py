@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
+
 
 @dataclass(frozen=True)
 class Config:
@@ -34,6 +36,9 @@ def positive_int(data: dict[str, Any], key: str, default: int) -> int:
 
 
 def load_config(path: Path) -> Config:
+    # Credentials are process configuration, never part of serialized market data.
+    # Use the selected config directory, not a search through unrelated parent folders.
+    load_dotenv(path.resolve().with_name(".env"), override=False, interpolate=False)
     with path.open("rb") as handle:
         data = tomllib.load(handle)
     allowed = {
