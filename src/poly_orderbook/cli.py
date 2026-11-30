@@ -15,16 +15,16 @@ from typing import Any
 
 import httpx
 
-from bookrec import journal
-from bookrec.archive import seal_pending
-from bookrec.collector import record
-from bookrec.config import load_config
-from bookrec.demo import create_demo
-from bookrec.domain import book_data, metrics
-from bookrec.markets import discover
-from bookrec.replay import catalog, export_range, replay_at
-from bookrec.s3 import refresh_catalog, storage_report, upload_pending
-from bookrec.timestamps import parse_timestamp
+from poly_orderbook import journal
+from poly_orderbook.archive import seal_pending
+from poly_orderbook.collector import record
+from poly_orderbook.config import load_config
+from poly_orderbook.demo import create_demo
+from poly_orderbook.domain import book_data, metrics
+from poly_orderbook.markets import discover
+from poly_orderbook.replay import catalog, export_range, replay_at
+from poly_orderbook.s3 import refresh_catalog, storage_report, upload_pending
+from poly_orderbook.timestamps import parse_timestamp
 
 
 def timestamp(value: str) -> int:
@@ -43,7 +43,7 @@ def positive_seconds(value: str) -> float:
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(
-        prog="bookrec", description="Record first. Replay deterministically."
+        prog="poly_orderbook", description="Record first. Replay deterministically."
     )
     commands = result.add_subparsers(dest="command", required=True)
     markets = commands.add_parser(
@@ -86,7 +86,7 @@ def execute(args: argparse.Namespace) -> Any:
         return asyncio.run(discover_data(args.identifier))
     config = load_config(args.config)
     if args.command == "ui":
-        environment = {**os.environ, "BOOKREC_CONFIG": str(args.config.resolve())}
+        environment = {**os.environ, "POLY_ORDERBOOK_CONFIG": str(args.config.resolve())}
         completed = subprocess.run(
             [
                 sys.executable,
@@ -161,7 +161,7 @@ def main() -> None:
             message = (
                 f"{type(exc).__name__}: operation failed; check configuration and connectivity"
             )
-        print(f"bookrec: {message}", file=sys.stderr)
+        print(f"poly_orderbook: {message}", file=sys.stderr)
         raise SystemExit(1) from None
     if result is not None:
         print(json.dumps(result, indent=2))

@@ -10,11 +10,17 @@ from botocore.exceptions import ClientError
 from botocore.response import StreamingBody
 from botocore.stub import Stubber
 
-from bookrec import journal
-from bookrec.archive import checksum, local_manifests, safe_path, seal_pending, validate_manifest
-from bookrec.config import Config
-from bookrec.domain import book_data, dumps
-from bookrec.s3 import cached_dataset, prune_local, refresh_catalog, upload_batch
+from poly_orderbook import journal
+from poly_orderbook.archive import (
+    checksum,
+    local_manifests,
+    safe_path,
+    seal_pending,
+    validate_manifest,
+)
+from poly_orderbook.config import Config
+from poly_orderbook.domain import book_data, dumps
+from poly_orderbook.s3 import cached_dataset, prune_local, refresh_catalog, upload_batch
 
 
 def setup_recording(tmp_path):
@@ -195,7 +201,7 @@ def test_remote_catalog_paginates_and_downloads_only_requested_dataset(tmp_path,
     seal_pending(source, force=True, now_ns=5_000_000_000)
     manifest = local_manifests(source)[0]
     path = Path(manifest["manifest_path"])
-    key = "bookrec/" + path.relative_to(source.data_dir / "archive").as_posix()
+    key = "poly_orderbook/" + path.relative_to(source.data_dir / "archive").as_posix()
     body = path.read_bytes()
     reader = Config(data_dir=tmp_path / "reader", bucket="synthetic-bucket")
     client = boto3.client(
@@ -205,7 +211,7 @@ def test_remote_catalog_paginates_and_downloads_only_requested_dataset(tmp_path,
         stubber.add_response(
             "list_objects_v2",
             {"IsTruncated": True, "NextContinuationToken": "next", "Contents": [{"Key": key}]},
-            {"Bucket": reader.bucket, "Prefix": "bookrec/manifests/"},
+            {"Bucket": reader.bucket, "Prefix": "poly_orderbook/manifests/"},
         )
         stubber.add_response(
             "get_object",
@@ -215,7 +221,11 @@ def test_remote_catalog_paginates_and_downloads_only_requested_dataset(tmp_path,
         stubber.add_response(
             "list_objects_v2",
             {"IsTruncated": False, "Contents": []},
-            {"Bucket": reader.bucket, "Prefix": "bookrec/manifests/", "ContinuationToken": "next"},
+            {
+                "Bucket": reader.bucket,
+                "Prefix": "poly_orderbook/manifests/",
+                "ContinuationToken": "next",
+            },
         )
         assert refresh_catalog(reader, client) == 1
         stubber.assert_no_pending_responses()
@@ -231,7 +241,7 @@ def test_remote_catalog_paginates_and_downloads_only_requested_dataset(tmp_path,
     monkeypatch.setattr(client, "download_file", download)
     first = cached_dataset(reader, manifest, "events", client)
     assert cached_dataset(reader, manifest, "events", client) == first
-    assert downloaded == [f"bookrec/{manifest['files']['events']['path']}"]
+    assert downloaded == [f"poly_orderbook/{manifest['files']['events']['path']}"]
 
 
 def test_retention_never_deletes_pending_or_local_only_recordings(tmp_path):

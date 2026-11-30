@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from bookrec.domain import (
+from poly_orderbook.domain import (
     Book,
     DecodeError,
     Frame,

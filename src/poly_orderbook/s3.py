@@ -12,9 +12,15 @@ from uuid import uuid4
 import boto3
 from botocore.config import Config as AWSConfig
 
-from bookrec import journal
-from bookrec.archive import atomic_write, checksum, read_manifest, safe_path, validate_manifest
-from bookrec.config import Config
+from poly_orderbook import journal
+from poly_orderbook.archive import (
+    atomic_write,
+    checksum,
+    read_manifest,
+    safe_path,
+    validate_manifest,
+)
+from poly_orderbook.config import Config
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client

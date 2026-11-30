@@ -1,4 +1,4 @@
-# Bookrec
+# poly_orderbook
 
 Record Polymarket order books on your laptop, archive them locally or to S3, and replay
 them in a visual explorer. No Railway, trading account, wallet, or API key is needed for
@@ -11,8 +11,8 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run 
 ```sh
 uv sync --locked --group dev
 cp config.example.toml config.toml
-uv run bookrec demo
-uv run bookrec ui
+uv run poly_orderbook demo
+uv run poly_orderbook ui
 ```
 
 Open [the local explorer](http://localhost:8501). The synthetic recording includes both
@@ -27,7 +27,7 @@ and credential files are ignored by Git.
 ## Record real markets
 
 ```sh
-uv run bookrec markets https://polymarket.com/event/YOUR-EVENT-SLUG
+uv run poly_orderbook markets https://polymarket.com/event/YOUR-EVENT-SLUG
 ```
 
 This lists market slugs and their two outcome asset IDs. Put **specific market slugs** in
@@ -35,10 +35,10 @@ the `markets` array in `config.toml` (up to 10). An event containing several mar
 be narrowed to a market; the app will not silently subscribe to all of them.
 
 ```sh
-uv run bookrec record --duration 120
-uv run bookrec list
-uv run bookrec status
-uv run bookrec ui
+uv run poly_orderbook record --duration 120
+uv run poly_orderbook list
+uv run poly_orderbook status
+uv run poly_orderbook ui
 ```
 
 Omit `--duration` to collect until Ctrl+C. Keep your laptop running and awake. On shutdown
@@ -50,13 +50,13 @@ before exhausting your disk. JSON status messages go to stderr; command results 
 ## Replay and export
 
 ```sh
-uv run bookrec replay --asset demo-yes --at 2026-01-01T00:00:30Z
-uv run bookrec export --asset demo-yes \
+uv run poly_orderbook replay --asset demo-yes --at 2026-01-01T00:00:30Z
+uv run poly_orderbook export --asset demo-yes \
   --start 2026-01-01T00:00:00Z --end 2026-01-01T00:03:00Z \
   --output data/exports/demo
 ```
 
-If an asset exists in multiple recordings, add `--recording ID` from `bookrec list`.
+If an asset exists in multiple recordings, add `--recording ID` from `poly_orderbook list`.
 Exports contain `events.parquet`, `coverage.parquet`, and `initial_book.json`. Timestamps
 must include an explicit timezone. The UI displays UTC and limits individual replay windows
 to one hour so it does not load an entire multi-day recording into memory.

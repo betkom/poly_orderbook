@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "bookrec"
+name = "poly_orderbook"
 version = "0.1.0"
 description = "A local-first Polymarket order book recorder and deterministic replay explorer"
 readme = "README.md"
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-bookrec = "bookrec.cli:main"
+poly_orderbook = "poly_orderbook.cli:main"
 
 [dependency-groups]
 dev = [
@@ -39,7 +39,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src/bookrec"]
+files = ["src/poly_orderbook"]
 
 [[tool.mypy.overrides]]
 module = ["pyarrow.*", "plotly.*"]
@@ -51,4 +51,4 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/bookrec"]
+packages = ["src/poly_orderbook"]

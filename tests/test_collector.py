@@ -6,11 +6,18 @@ from dataclasses import replace
 import pytest
 from websockets.asyncio.server import serve
 
-from bookrec import collector, journal
-from bookrec.collector import ResyncError, StorageError, assess, check_disk, record, run_session
-from bookrec.config import Config
-from bookrec.domain import Book, Frame, normalize
-from bookrec.markets import Market
+from poly_orderbook import collector, journal
+from poly_orderbook.collector import (
+    ResyncError,
+    StorageError,
+    assess,
+    check_disk,
+    record,
+    run_session,
+)
+from poly_orderbook.config import Config
+from poly_orderbook.domain import Book, Frame, normalize
+from poly_orderbook.markets import Market
 
 
 async def test_real_socket_records_snapshots_updates_and_resolution(tmp_path, monkeypatch):

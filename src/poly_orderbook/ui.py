@@ -14,9 +14,9 @@ from typing import Any
 import plotly.graph_objects as go
 import streamlit as st
 
-from bookrec.config import Config, load_config
-from bookrec.domain import Book, metrics
-from bookrec.replay import (
+from poly_orderbook.config import Config, load_config
+from poly_orderbook.domain import Book, metrics
+from poly_orderbook.replay import (
     Point,
     catalog,
     coverage,
@@ -26,9 +26,9 @@ from bookrec.replay import (
     replay_at,
     timeline,
 )
-from bookrec.s3 import refresh_catalog
-from bookrec.timestamps import format_timestamp
-from bookrec.timestamps import parse_timestamp as timestamp
+from poly_orderbook.s3 import refresh_catalog
+from poly_orderbook.timestamps import format_timestamp
+from poly_orderbook.timestamps import parse_timestamp as timestamp
 
 
 def utc(ns: int) -> datetime:
@@ -276,13 +276,13 @@ def explorer(points: tuple[Point, ...]) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Bookrec · Replay", layout="wide")
-    st.title("Bookrec")
+    st.set_page_config(page_title="poly_orderbook · Replay", layout="wide")
+    st.title("poly_orderbook")
     st.caption("ORDER BOOK RECORDER / REPLAY WORKBENCH")
-    path = Path(os.environ.get("BOOKREC_CONFIG", "config.toml"))
+    path = Path(os.environ.get("POLY_ORDERBOOK_CONFIG", "config.toml"))
     if not path.exists():
         st.info(
-            "Copy config.example.toml to config.toml, then run `bookrec demo` "
+            "Copy config.example.toml to config.toml, then run `poly_orderbook demo` "
             "to explore synthetic data."
         )
         return
@@ -293,7 +293,10 @@ def main() -> None:
             st.cache_data.clear()
         manifests = catalog(config)
         if not manifests:
-            st.info("No committed batches yet. Run `bookrec demo` or start `bookrec record`.")
+            st.info(
+                "No committed batches yet. Run `poly_orderbook demo` "
+                "or start `poly_orderbook record`."
+            )
             return
         recordings = tuple(dict.fromkeys(map(lambda item: item["recording_id"], manifests)))
         recording = st.sidebar.selectbox("Recording", recordings)
@@ -336,7 +339,8 @@ def main() -> None:
         explorer(points)
     except Exception as exc:
         st.error(
-            f"Could not load recording ({type(exc).__name__}). Check config or run `bookrec sync`."
+            f"Could not load recording ({type(exc).__name__}). "
+            "Check config or run `poly_orderbook sync`."
         )
 
 

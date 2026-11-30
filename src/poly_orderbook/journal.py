@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from bookrec.domain import Book, Frame, book_data, book_from_data, dumps
+from poly_orderbook.domain import Book, Frame, book_data, book_from_data, dumps
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS recordings (

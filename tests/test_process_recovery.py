@@ -1,18 +1,18 @@
 import subprocess
 import sys
 
-from bookrec import journal
-from bookrec.archive import seal_pending
-from bookrec.config import Config
-from bookrec.replay import replay_at
+from poly_orderbook import journal
+from poly_orderbook.archive import seal_pending
+from poly_orderbook.config import Config
+from poly_orderbook.replay import replay_at
 
 
 def test_hard_process_exit_preserves_journal_and_recovery_gap(tmp_path):
     script = """
 import os, sys
 from pathlib import Path
-from bookrec import journal
-from bookrec.domain import dumps
+from poly_orderbook import journal
+from poly_orderbook.domain import dumps
 path = Path(sys.argv[1])
 journal.initialize(path)
 journal.start_recording(path, 'crash', 1, ({'asset_ids':['yes','no']},))

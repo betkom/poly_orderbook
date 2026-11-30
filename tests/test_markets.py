@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from bookrec.config import load_config
-from bookrec.markets import parse_identifier, parse_market, resolve_watchlist
+from poly_orderbook.config import load_config
+from poly_orderbook.markets import parse_identifier, parse_market, resolve_watchlist
 
 
 def row():

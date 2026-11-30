@@ -19,15 +19,15 @@ from botocore.exceptions import BotoCoreError, ClientError
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
-from bookrec import journal
-from bookrec.archive import exclusive_lock, seal_pending
-from bookrec.config import Config
-from bookrec.domain import Book, Event, apply_events, dumps, safe_normalize, select_events
-from bookrec.markets import Market, discover, resolve_watchlist
-from bookrec.s3 import prune_local, storage_report, upload_pending
+from poly_orderbook import journal
+from poly_orderbook.archive import exclusive_lock, seal_pending
+from poly_orderbook.config import Config
+from poly_orderbook.domain import Book, Event, apply_events, dumps, safe_normalize, select_events
+from poly_orderbook.markets import Market, discover, resolve_watchlist
+from poly_orderbook.s3 import prune_local, storage_report, upload_pending
 
 STREAM = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
-log = logging.getLogger("bookrec")
+log = logging.getLogger("poly_orderbook")
 
 
 class ResyncError(Exception):

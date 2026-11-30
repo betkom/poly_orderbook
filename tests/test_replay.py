@@ -5,12 +5,12 @@ import pyarrow.parquet as pq
 import pytest
 from test_archive import setup_recording
 
-from bookrec import journal
-from bookrec.archive import seal_pending
-from bookrec.config import Config
-from bookrec.demo import create_demo
-from bookrec.domain import Book, apply_event, book_data
-from bookrec.replay import (
+from poly_orderbook import journal
+from poly_orderbook.archive import seal_pending
+from poly_orderbook.config import Config
+from poly_orderbook.demo import create_demo
+from poly_orderbook.domain import Book, apply_event, book_data
+from poly_orderbook.replay import (
     coverage,
     export_range,
     playback_delays,

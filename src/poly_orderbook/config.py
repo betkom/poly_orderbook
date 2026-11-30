@@ -14,7 +14,7 @@ class Config:
     markets: tuple[str, ...] = ()
     data_dir: Path = Path("data")
     bucket: str = ""
-    prefix: str = "bookrec"
+    prefix: str = "poly_orderbook"
     region: str = "us-east-1"
     min_free_bytes: int = 2 * 1024**3
     batch_seconds: int = 300
@@ -64,7 +64,7 @@ def load_config(path: Path) -> Config:
     bucket = data.get("bucket", "")
     if bucket and not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
         raise ValueError("bucket must be an S3 bucket name, without s3://")
-    prefix = data.get("prefix", "bookrec").strip("/")
+    prefix = data.get("prefix", "poly_orderbook").strip("/")
     if not prefix or not re.fullmatch(r"[A-Za-z0-9_./=-]+", prefix) or ".." in prefix.split("/"):
         raise ValueError("prefix must be a safe, nonempty S3 key prefix")
     directory = Path(data.get("data_dir", "data")).expanduser()

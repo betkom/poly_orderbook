@@ -11,10 +11,10 @@ from typing import Any
 
 import duckdb
 
-from bookrec.archive import EVENT_SCHEMA, atomic_write, local_manifests, read_manifest
-from bookrec.config import Config
-from bookrec.domain import Book, Event, apply_events, book_from_data, dumps, metrics
-from bookrec.s3 import cached_dataset
+from poly_orderbook.archive import EVENT_SCHEMA, atomic_write, local_manifests, read_manifest
+from poly_orderbook.config import Config
+from poly_orderbook.domain import Book, Event, apply_events, book_from_data, dumps, metrics
+from poly_orderbook.s3 import cached_dataset
 
 
 def catalog(config: Config) -> tuple[dict[str, Any], ...]:
@@ -260,7 +260,7 @@ def export_range(
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    from bookrec.archive import event_row
+    from poly_orderbook.archive import event_row
 
     if end_ns < start_ns:
         raise ValueError("end must be at or after start")
@@ -309,7 +309,7 @@ def export_range(
         output / "coverage.parquet",
         compression="zstd",
     )
-    from bookrec.domain import book_data
+    from poly_orderbook.domain import book_data
 
     atomic_write(
         output / "initial_book.json",

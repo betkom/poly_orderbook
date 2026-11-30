@@ -38,12 +38,12 @@ orders. Live validation uses the public Polymarket market-data API only.
 After selecting 10 active market slugs in your local configuration:
 
 ```sh
-uv run bookrec record --duration 7200
+uv run poly_orderbook record --duration 7200
 ```
 
 Disconnect the network briefly during the session. Confirm status logs show a coverage gap,
 fresh snapshots arrive after reconnecting, and replay hides the book within the gap. Compare
-`bookrec status` before and after to measure actual storage growth. If using S3, temporarily
+`poly_orderbook status` before and after to measure actual storage growth. If using S3, temporarily
 remove network access and confirm the backlog drains after `sync`.
 
 The two-hour/10-market live soak is a manual acceptance exercise, not part of the fast test

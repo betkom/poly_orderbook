@@ -18,9 +18,9 @@ from uuid import uuid4
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from bookrec import journal
-from bookrec.config import Config
-from bookrec.domain import (
+from poly_orderbook import journal
+from poly_orderbook.config import Config
+from poly_orderbook.domain import (
     Book,
     Event,
     Frame,

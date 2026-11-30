@@ -1,10 +1,10 @@
-# Copy to config.toml (ignored by Git). Select actual market slugs with `bookrec markets`.
+# Copy to config.toml (ignored by Git). Select actual market slugs with `poly_orderbook markets`.
 markets = []
 data_dir = "data"
 
 # An empty bucket keeps recording and replay entirely local. Fill this to enable S3 sync.
 bucket = ""
-prefix = "bookrec"
+prefix = "poly_orderbook"
 region = "us-east-1"
 
 batch_seconds = 300

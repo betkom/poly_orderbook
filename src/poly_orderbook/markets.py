@@ -120,7 +120,7 @@ async def resolve_watchlist(
     groups = await asyncio.gather(*map(lambda value: discover(client, value), values))
     if any(len(group) != 1 for group in groups):
         raise ValueError(
-            "event contains multiple markets; run `bookrec markets` and select market slugs"
+            "event contains multiple markets; run `poly_orderbook markets` and select market slugs"
         )
     markets = tuple(map(lambda group: group[0], groups))
     if len({market.market_id for market in markets}) != len(markets):

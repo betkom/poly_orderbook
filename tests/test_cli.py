@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from bookrec.cli import timestamp
-from bookrec.timestamps import format_timestamp
+from poly_orderbook.cli import timestamp
+from poly_orderbook.timestamps import format_timestamp
 
 
 def test_offline_cli_demo_replay_export_and_status(tmp_path):
@@ -15,7 +15,7 @@ def test_offline_cli_demo_replay_export_and_status(tmp_path):
 
     def run(*args):
         result = subprocess.run(
-            [sys.executable, "-m", "bookrec.cli", *args, "--config", str(config)],
+            [sys.executable, "-m", "poly_orderbook.cli", *args, "--config", str(config)],
             capture_output=True,
             text=True,
         )

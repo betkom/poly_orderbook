@@ -46,7 +46,7 @@ wheels = [
 ]
 
 [[package]]
-name = "bookrec"
+name = "poly_orderbook"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

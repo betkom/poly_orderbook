@@ -6,11 +6,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from bookrec import journal
-from bookrec.archive import seal_pending
-from bookrec.config import Config
-from bookrec.domain import dumps
-from bookrec.markets import Market
+from poly_orderbook import journal
+from poly_orderbook.archive import seal_pending
+from poly_orderbook.config import Config
+from poly_orderbook.domain import dumps
+from poly_orderbook.markets import Market
 
 DEMO_MARKET = Market(
     "demo",

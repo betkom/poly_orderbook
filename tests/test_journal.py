@@ -1,7 +1,7 @@
 import pytest
 
-from bookrec import journal
-from bookrec.domain import Book
+from poly_orderbook import journal
+from poly_orderbook.domain import Book
 
 
 def test_durable_order_and_transactional_progress(tmp_path):
