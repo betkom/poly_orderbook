@@ -130,3 +130,25 @@ async def resolve_watchlist(
     if len({asset for market in markets for asset in market.asset_ids}) != 2 * len(markets):
         raise ValueError("watchlist contains duplicate outcome IDs")
     return markets
+
+
+@dataclass(frozen=True)
+class WatchlistEntry:
+    identifier: str
+    markets: tuple[Market, ...] = ()
+    error: str | None = None
+
+
+async def inspect_watchlist(values: tuple[str, ...]) -> tuple[WatchlistEntry, ...]:
+    """Inspect entries independently so one bad URL does not hide the rest of the list."""
+    async with httpx.AsyncClient(timeout=20) as client:
+
+        async def inspect(value: str) -> WatchlistEntry:
+            try:
+                return WatchlistEntry(value, await discover(client, value))
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                return WatchlistEntry(
+                    value, error="Could not load this URL. Check it and try again."
+                )
+
+        return tuple(await asyncio.gather(*map(inspect, values)))

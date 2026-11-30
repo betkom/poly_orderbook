@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
+import shlex
 import time
 from bisect import bisect_right
 from dataclasses import replace
@@ -16,6 +19,7 @@ import streamlit as st
 
 from poly_orderbook.config import Config, load_config
 from poly_orderbook.domain import Book, metrics
+from poly_orderbook.markets import Market, WatchlistEntry, inspect_watchlist
 from poly_orderbook.replay import (
     Point,
     catalog,
@@ -275,6 +279,81 @@ def explorer(points: tuple[Point, ...]) -> None:
     player()
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def check_watchlist(values: tuple[str, ...]) -> tuple[WatchlistEntry, ...]:
+    return asyncio.run(inspect_watchlist(values))
+
+
+def configured_watchlist(config: Config, path: Path) -> None:
+    if not config.markets:
+        return
+    with st.expander(f"Configured watchlist ({len(config.markets)})", expanded=True):
+        st.caption(f"Loaded from {path.resolve()}")
+        st.dataframe(
+            list(map(lambda value: {"Configured URL or slug": value}, config.markets)),
+            hide_index=True,
+            width="stretch",
+        )
+        st.info(
+            "These entries configure the recorder. The replay market selector below "
+            "contains only saved recordings; adding a URL does not start recording."
+        )
+        if st.session_state.get("checked_values") != config.markets:
+            st.session_state.checked_entries = ()
+        if st.button("Check watchlist"):
+            with st.spinner("Checking public market metadata…"):
+                st.session_state.checked_entries = check_watchlist(config.markets)
+                st.session_state.checked_values = config.markets
+        entries = st.session_state.get("checked_entries", ())
+
+        def select(entry: WatchlistEntry) -> tuple[Market, ...]:
+            st.markdown(f"**{entry.identifier}**")
+            if entry.error:
+                st.warning(entry.error)
+                return ()
+            opened = tuple(filter(lambda market: not market.closed, entry.markets))
+            st.caption(f"{len(entry.markets)} contracts · {len(opened)} open")
+            if not opened:
+                st.warning("No open contracts for this entry. Choose an active market to record.")
+                return ()
+            if len(entry.markets) > 1:
+                st.warning(
+                    "This is an event page with multiple contracts. Select the specific "
+                    "contracts you want to record."
+                )
+            return tuple(
+                st.multiselect(
+                    "Contracts to record",
+                    opened,
+                    default=opened if len(entry.markets) == 1 else (),
+                    format_func=lambda market: market.question,
+                    max_selections=10,
+                    key=f"contracts-{entry.identifier}",
+                )
+            )
+
+        chosen = tuple(market for group in map(select, entries) for market in group)
+        slugs = tuple(dict.fromkeys(map(lambda market: market.slug, chosen)))
+        if len(slugs) > 10:
+            st.warning("Select at most 10 contracts across the whole watchlist.")
+        elif slugs:
+            st.caption(
+                f"Copy this markets array into {path.name}. Your file is not changed automatically."
+            )
+            st.code("markets = " + json.dumps(slugs, indent=2), language="toml")
+        st.caption(
+            "After selecting specific market contracts in the configuration, "
+            "start the recorder in another terminal:"
+        )
+        st.code(
+            shlex.join(("uv", "run", "poly_orderbook", "record", "--config", str(path.resolve()))),
+            language="bash",
+        )
+        st.caption(
+            "Refresh archives after a batch seals, or stop the recorder to seal immediately."
+        )
+
+
 def main() -> None:
     st.set_page_config(page_title="poly_orderbook · Replay", layout="wide")
     st.title("poly_orderbook")
@@ -288,6 +367,7 @@ def main() -> None:
         return
     try:
         config = load_config(path)
+        configured_watchlist(config, path)
         if st.sidebar.button("Refresh archives", width="stretch"):
             refresh_catalog(config)
             st.cache_data.clear()
@@ -298,11 +378,14 @@ def main() -> None:
                 "or start `poly_orderbook record`."
             )
             return
+        st.caption("Replay saved recordings")
         recordings = tuple(dict.fromkeys(map(lambda item: item["recording_id"], manifests)))
         recording = st.sidebar.selectbox("Recording", recordings)
         selected = tuple(filter(lambda item: item["recording_id"] == recording, manifests))
         markets = selected[0]["markets"]
-        market = st.sidebar.selectbox("Market", markets, format_func=lambda item: item["question"])
+        market = st.sidebar.selectbox(
+            "Recorded market", markets, format_func=lambda item: item["question"]
+        )
         asset = st.sidebar.selectbox(
             "Outcome",
             market["asset_ids"],

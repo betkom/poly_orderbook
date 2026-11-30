@@ -42,6 +42,16 @@ uv run poly_orderbook status
 uv run poly_orderbook ui
 ```
 
+The UI shows your configured watchlist even before any data is recorded. Click **Check
+watchlist** to resolve event links and select individual open contracts. Multi-contract
+links need explicit choices; the UI provides a `markets = [...]` snippet to copy into
+`config.toml` without overwriting your file. The **Recorded market** selector shows only
+saved recordings. Adding URLs does not start the collector; run `record` in another terminal
+and refresh archives after a batch seals (or stop recording to seal immediately).
+
+Configuration currently uses TOML (`config.toml`), not YAML (`config.yml`). To load a
+configuration from another location, pass `--config /path/to/config.toml` to the command.
+
 Omit `--duration` to collect until Ctrl+C. Keep your laptop running and awake. On shutdown
 the app seals remaining frames into a batch; during collection batches seal every five
 minutes, at 32 MiB of raw payload, or at 20,000 frames, whichever comes first. Replay sees

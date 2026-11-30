@@ -56,3 +56,21 @@ def test_config_paths_and_validation(tmp_path):
     config.write_text('prefix = "../unsafe"')
     with pytest.raises(ValueError, match="prefix"):
         load_config(config)
+
+
+async def test_inspection_keeps_valid_entries_when_another_lookup_fails(monkeypatch):
+    from poly_orderbook import markets
+
+    market = parse_market(row())
+
+    async def discover(client, value):
+        if value == "broken":
+            raise httpx.ConnectError("synthetic connection failure")
+        return (market,)
+
+    monkeypatch.setattr(markets, "discover", discover)
+    result = await markets.inspect_watchlist(("synthetic-good", "broken"))
+    assert result[0].markets == (market,)
+    assert result[0].error is None
+    assert result[1].markets == ()
+    assert result[1].error is not None
