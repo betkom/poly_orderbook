@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bookrec"
+version = "0.1.0"
+description = "A local-first Polymarket order book recorder and deterministic replay explorer"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "boto3>=1.35,<2",
+  "duckdb>=1.2,<2",
+  "httpx>=0.28,<1",
+  "plotly>=6,<7",
+  "pyarrow>=19,<24",
+  "streamlit>=1.42,<2",
+  "websockets>=14,<17",
+]
+
+[project.scripts]
+bookrec = "bookrec.cli:main"
+
+[dependency-groups]
+dev = [
+  "boto3-stubs[s3]>=1.35,<2",
+  "mypy>=1.15,<2",
+  "pytest>=8,<10",
+  "pytest-asyncio>=0.25,<2",
+  "ruff>=0.11,<1",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src/bookrec"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow.*", "plotly.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bookrec"]
