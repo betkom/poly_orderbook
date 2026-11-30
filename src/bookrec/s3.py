@@ -7,12 +7,13 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import boto3
 from botocore.config import Config as AWSConfig
 
 from bookrec import journal
-from bookrec.archive import atomic_write, checksum, read_manifest, safe_path
+from bookrec.archive import atomic_write, checksum, read_manifest, safe_path, validate_manifest
 from bookrec.config import Config
 
 if TYPE_CHECKING:
@@ -32,6 +33,7 @@ def client_for(config: Config) -> S3Client:
 
 
 def upload_batch(config: Config, client: S3Client, path: Path) -> int:
+    journal.bind_destination(config.journal, config.bucket, config.prefix)
     manifest = read_manifest(path)
     root = config.data_dir / "archive"
 
@@ -72,11 +74,15 @@ def upload_batch(config: Config, client: S3Client, path: Path) -> int:
 def upload_pending(config: Config, client: S3Client | None = None) -> int:
     if not config.bucket:
         return 0
+    journal.bind_destination(config.journal, config.bucket, config.prefix)
+    batches = journal.pending_batches(config.journal)
+    if not batches:
+        return 0
     client = client or client_for(config)
     return sum(
         map(
             lambda batch: upload_batch(config, client, Path(batch["manifest_path"])),
-            journal.pending_batches(config.journal),
+            batches,
         )
     )
 
@@ -84,6 +90,8 @@ def upload_pending(config: Config, client: S3Client | None = None) -> int:
 def refresh_catalog(config: Config, client: S3Client | None = None) -> int:
     if not config.bucket:
         return 0
+    journal.initialize(config.journal)
+    journal.bind_destination(config.journal, config.bucket, config.prefix)
     client = client or client_for(config)
     prefix = f"{config.prefix}/manifests/"
 
@@ -96,9 +104,7 @@ def refresh_catalog(config: Config, client: S3Client | None = None) -> int:
         response = client.get_object(Bucket=config.bucket, Key=key)
         body = response["Body"].read()
         # Validate before publishing to the local catalog.
-        data = json.loads(body)
-        if data.get("schema_version") != 1:
-            raise ValueError("unsupported remote archive schema")
+        validate_manifest(json.loads(body))
         atomic_write(local, body)
         read_manifest(local)
         return 1
@@ -134,7 +140,7 @@ def cached_dataset(
         raise ValueError("archive file unavailable locally; configure S3 to restore it")
     client = client or client_for(config)
     cached.parent.mkdir(parents=True, exist_ok=True)
-    temporary = cached.with_suffix(".download")
+    temporary = cached.with_suffix(f".{uuid4().hex}.download")
     client.download_file(config.bucket, f"{config.prefix}/{info['path']}", str(temporary))
     if checksum(temporary) != info["sha256"]:
         temporary.unlink(missing_ok=True)
@@ -171,6 +177,9 @@ def storage_report(config: Config) -> dict[str, Any]:
 
 def prune_local(config: Config, now_ns: int) -> None:
     """Delete only acknowledged archives; pending batches and all manifests remain."""
+    if not config.bucket:
+        return
+    journal.bind_destination(config.journal, config.bucket, config.prefix)
     cutoff = now_ns - 7 * 86400 * 1_000_000_000
     with journal.database(config.journal) as connection:
         batches = tuple(

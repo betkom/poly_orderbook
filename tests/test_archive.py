@@ -1,13 +1,15 @@
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import boto3
 import pyarrow.parquet as pq
 import pytest
+from botocore.exceptions import ClientError
 from botocore.stub import Stubber
 
 from bookrec import journal
-from bookrec.archive import checksum, local_manifests, safe_path, seal_pending
+from bookrec.archive import checksum, local_manifests, safe_path, seal_pending, validate_manifest
 from bookrec.config import Config
 from bookrec.domain import book_data, dumps
 from bookrec.s3 import cached_dataset, upload_batch
@@ -110,11 +112,11 @@ def test_failed_s3_upload_never_publishes_manifest(tmp_path, monkeypatch):
     monkeypatch.setattr(client, "upload_file", lambda *args, **kwargs: calls.append(args[2]))
     with Stubber(client) as stubber:
         stubber.add_client_error("head_object", "ServiceUnavailable", http_status_code=503)
-        with pytest.raises(Exception, match="ServiceUnavailable"):
+        with pytest.raises(ClientError, match="ServiceUnavailable"):
             upload_batch(
                 config,
                 client,
-                __import__("pathlib").Path(local_manifests(config)[0]["manifest_path"]),
+                Path(local_manifests(config)[0]["manifest_path"]),
             )
     assert len(calls) == 1
     assert len(journal.pending_batches(config.journal)) == 1
@@ -131,3 +133,56 @@ def test_batch_limit_splits_only_at_frame_boundaries(tmp_path):
         == item["files"]["raw"]["sha256"]
         for item in manifests
     )
+
+
+def test_s3_retry_uses_same_keys_and_publishes_manifest_last(tmp_path, monkeypatch):
+    config = replace(setup_recording(tmp_path), bucket="synthetic-bucket")
+    seal_pending(config, force=True, now_ns=5_000_000_000)
+    manifest = local_manifests(config)[0]
+    client = boto3.client(
+        "s3", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing"
+    )
+    calls = []
+    monkeypatch.setattr(client, "upload_file", lambda *args, **kwargs: calls.append(args[2]))
+
+    def retry():
+        with Stubber(client) as stubber:
+            tuple(
+                map(
+                    lambda info: stubber.add_response(
+                        "head_object",
+                        {
+                            "ContentLength": info["bytes"],
+                            "Metadata": {"sha256": info["sha256"]},
+                        },
+                        {"Bucket": config.bucket, "Key": f"{config.prefix}/{info['path']}"},
+                    ),
+                    manifest["files"].values(),
+                )
+            )
+            stubber.add_response("put_object", {})
+            assert upload_batch(config, client, Path(manifest["manifest_path"])) > 0
+            stubber.assert_no_pending_responses()
+
+    retry()
+    retry()
+    assert calls[:3] == calls[3:]
+    assert journal.pending_batches(config.journal) == ()
+
+
+def test_manifest_validation_rejects_traversal_and_invalid_versions(tmp_path):
+    config = setup_recording(tmp_path)
+    seal_pending(config, force=True, now_ns=5_000_000_000)
+    manifest = local_manifests(config)[0]
+    with pytest.raises(ValueError, match="schema"):
+        validate_manifest({**manifest, "schema_version": 999})
+    with pytest.raises(ValueError, match="path"):
+        validate_manifest(
+            {
+                **manifest,
+                "files": {
+                    **manifest["files"],
+                    "events": {**manifest["files"]["events"], "path": "events/../../outside"},
+                },
+            }
+        )

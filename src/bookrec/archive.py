@@ -13,6 +13,7 @@ from decimal import Decimal
 from functools import reduce
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -77,7 +78,7 @@ def exclusive_lock(path: Path) -> Iterator[None]:
 
 def atomic_write(path: Path, payload: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".partial")
+    temporary = path.with_suffix(path.suffix + f".{uuid4().hex}.partial")
     with temporary.open("wb") as handle:
         handle.write(payload)
         handle.flush()
@@ -217,7 +218,9 @@ def seal_one(config: Config, recording: dict[str, Any], *, force: bool, now_ns: 
         "end_ns": max(map(lambda frame: frame.received_ns, frames)),
         "assets": assets,
         "markets": json.loads(recording["markets_json"]),
-        "metadata_history": journal.recording_metadata(config.journal, recording_id),
+        "metadata_history": journal.recording_metadata(
+            config.journal, recording_id, frames[0].received_ns, frames[-1].received_ns
+        ),
         "files": files,
     }
     path = root / f"manifests/{partition}.json"
@@ -260,13 +263,43 @@ def safe_path(root: Path, relative: str) -> Path:
 
 
 def read_manifest(path: Path) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads(path.read_text())
+    return validate_manifest(json.loads(path.read_text()))
+
+
+def validate_manifest(data: Any) -> dict[str, Any]:
+    import re
+
+    if not isinstance(data, dict):
+        raise ValueError("manifest must be a JSON object")
     if data.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("unsupported archive schema version")
     if not re_identifier(data.get("recording_id")):
         raise ValueError("invalid recording identifier in manifest")
     if set(data.get("files", {})) != {"raw", "events", "checkpoints"}:
         raise ValueError("manifest must contain all three datasets")
+    if not re_identifier(data.get("batch_id")) or not isinstance(data.get("assets"), list):
+        raise ValueError("invalid batch or asset metadata")
+    if any(
+        type(data.get(key)) is not int for key in ("start_frame", "end_frame", "start_ns", "end_ns")
+    ):
+        raise ValueError("manifest cursors and timestamps must be integers")
+    if data["end_frame"] < data["start_frame"] or data["end_ns"] < data["start_ns"]:
+        raise ValueError("manifest ranges must be ordered")
+
+    def validate_file(pair: tuple[str, Any]) -> None:
+        dataset, info = pair
+        if not isinstance(info, dict) or not isinstance(info.get("path"), str):
+            raise ValueError("invalid manifest dataset")
+        if not info["path"].startswith(dataset + "/") or ".." in Path(info["path"]).parts:
+            raise ValueError("invalid manifest dataset path")
+        if not isinstance(info.get("sha256"), str) or not re.fullmatch(
+            r"[a-f0-9]{64}", info["sha256"]
+        ):
+            raise ValueError("invalid manifest checksum")
+        if type(info.get("bytes")) is not int or info["bytes"] < 0:
+            raise ValueError("invalid manifest file size")
+
+    tuple(map(validate_file, data["files"].items()))
     return data
 
 
