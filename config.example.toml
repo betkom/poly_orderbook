@@ -1,0 +1,13 @@
+# Copy to config.toml (ignored by Git). Select actual market slugs with `bookrec markets`.
+markets = []
+data_dir = "data"
+
+# An empty bucket keeps recording and replay entirely local. Fill this to enable S3 sync.
+bucket = ""
+prefix = "bookrec"
+region = "us-east-1"
+
+batch_seconds = 300
+batch_bytes = 33554432
+checkpoint_seconds = 60
+min_free_bytes = 2147483648

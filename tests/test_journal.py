@@ -1,0 +1,27 @@
+from bookrec import journal
+from bookrec.domain import Book
+
+
+def test_durable_order_and_transactional_progress(tmp_path):
+    path = tmp_path / "journal.db"
+    journal.initialize(path)
+    journal.start_recording(path, "r", 1, ())
+    first = journal.append_frame(path, "r", "a", 10, 1, "PONG")
+    second = journal.append_frame(path, "r", "b", 5, 2, "PONG")
+    assert journal.read_frames(path, "r") == (first, second)
+    journal.commit_batch(
+        path,
+        "batch",
+        "r",
+        first.index,
+        second.index,
+        tmp_path / "manifest.json",
+        {"yes": Book("yes")},
+    )
+    assert journal.load_progress(path, "r") == (second.index, {"yes": Book("yes")})
+    journal.prune_uploaded(path, 100)
+    assert len(journal.read_frames(path, "r")) == 2
+    journal.mark_uploaded(path, "batch", 100)
+    journal.prune_uploaded(path, 100)
+    assert journal.read_frames(path, "r") == ()
+    assert journal.load_progress(path, "r")[0] == second.index

@@ -1,0 +1,123 @@
+"""Polymarket metadata integration; URLs are identifiers, never arbitrary fetch targets."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from dataclasses import asdict, dataclass
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+GAMMA = "https://gamma-api.polymarket.com"
+
+
+@dataclass(frozen=True)
+class Market:
+    market_id: str
+    slug: str
+    question: str
+    asset_ids: tuple[str, str]
+    outcomes: tuple[str, str]
+    protocol: str
+    closed: bool = False
+
+    def data(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def parse_identifier(value: str) -> tuple[str, str | None]:
+    if "://" not in value:
+        slug, event = value, None
+    else:
+        parsed = urlparse(value)
+        if parsed.scheme != "https" or parsed.hostname not in (
+            "polymarket.com",
+            "www.polymarket.com",
+        ):
+            raise ValueError("use a polymarket.com HTTPS URL or a market slug")
+        parts = tuple(filter(None, parsed.path.split("/")))
+        if len(parts) not in (2, 3) or parts[0] not in ("event", "market"):
+            raise ValueError("expected /event/<slug>[/<market-slug>] or /market/<slug>")
+        slug, event = parts[-1], parts[1] if parts[0] == "event" and len(parts) == 2 else None
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", slug):
+        raise ValueError("invalid market slug")
+    return slug, event
+
+
+def json_array(value: Any) -> list[Any]:
+    decoded = json.loads(value) if isinstance(value, str) else value
+    if not isinstance(decoded, list):
+        raise ValueError("expected metadata array")
+    return decoded
+
+
+def parse_market(row: dict[str, Any]) -> Market:
+    outcomes_value = row.get("outcomes")
+    if isinstance(outcomes_value, dict):
+        labels = ("Yes", "No")
+        values = tuple(map(lambda key: outcomes_value.get(key, {}), ("yes", "no")))
+        assets = tuple(map(lambda item: item.get("positionId") or item.get("tokenId"), values))
+    else:
+        labels = tuple(json_array(outcomes_value))
+        ids = row.get("positionIds") or row.get("clobTokenIds")
+        assets = tuple(json_array(ids))
+    if (
+        len(assets) != 2
+        or len(labels) != 2
+        or any(not isinstance(asset, str) or not asset for asset in assets)
+        or any(not isinstance(label, str) or not label for label in labels)
+    ):
+        raise ValueError("only binary markets with two explicit outcome asset IDs are supported")
+    return Market(
+        str(row["id"]),
+        row["slug"],
+        row.get("question", row["slug"]),
+        (assets[0], assets[1]),
+        (labels[0], labels[1]),
+        str(row.get("version", "unspecified")),
+        bool(row.get("closed", False)),
+    )
+
+
+async def get_json(client: httpx.AsyncClient, path: str) -> Any:
+    response = await client.get(f"{GAMMA}{path}")
+    response.raise_for_status()
+    return response.json()
+
+
+async def discover(client: httpx.AsyncClient, value: str) -> tuple[Market, ...]:
+    slug, event = parse_identifier(value)
+    if event:
+        data = await get_json(client, f"/events/slug/{event}")
+        return tuple(map(parse_market, data.get("markets", [])))
+    try:
+        data = await get_json(client, f"/markets/slug/{slug}")
+        return (parse_market(data),)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 404:
+            raise
+        data = await get_json(client, f"/events/slug/{slug}")
+        return tuple(map(parse_market, data.get("markets", [])))
+
+
+async def resolve_watchlist(
+    client: httpx.AsyncClient, values: tuple[str, ...]
+) -> tuple[Market, ...]:
+    if not values or len(values) > 10:
+        raise ValueError("configure between 1 and 10 market URLs or slugs")
+    groups = await asyncio.gather(*map(lambda value: discover(client, value), values))
+    if any(len(group) != 1 for group in groups):
+        raise ValueError(
+            "event contains multiple markets; run `bookrec markets` and select market slugs"
+        )
+    markets = tuple(map(lambda group: group[0], groups))
+    if len({market.market_id for market in markets}) != len(markets):
+        raise ValueError("watchlist resolves to duplicate markets")
+    if any(market.closed for market in markets):
+        raise ValueError("watchlist contains closed markets; select active markets")
+    if len({asset for market in markets for asset in market.asset_ids}) != 2 * len(markets):
+        raise ValueError("watchlist contains duplicate outcome IDs")
+    return markets
