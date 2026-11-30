@@ -56,13 +56,22 @@ def json_array(value: Any) -> list[Any]:
 
 def parse_market(row: dict[str, Any]) -> Market:
     outcomes_value = row.get("outcomes")
+    modern = row.get("version") == "v2"
     if isinstance(outcomes_value, dict):
         labels = ("Yes", "No")
         values = tuple(map(lambda key: outcomes_value.get(key, {}), ("yes", "no")))
-        assets = tuple(map(lambda item: item.get("positionId") or item.get("tokenId"), values))
+        assets = tuple(
+            map(lambda item: item.get("positionId") if modern else item.get("tokenId"), values)
+        )
     else:
         labels = tuple(json_array(outcomes_value))
-        ids = row.get("positionIds") or row.get("clobTokenIds")
+        # Legacy markets can publish both identifiers during migration. They are not
+        # interchangeable: selecting the wrong one yields a valid but empty subscription.
+        ids = (
+            (row.get("positionIds") or row.get("clobTokenIds"))
+            if modern
+            else row.get("clobTokenIds")
+        )
         assets = tuple(json_array(ids))
     if (
         len(assets) != 2

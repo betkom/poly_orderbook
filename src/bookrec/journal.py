@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS metadata (
  recording_id TEXT NOT NULL, received_ns INTEGER NOT NULL, markets_json TEXT NOT NULL,
  PRIMARY KEY(recording_id, received_ns)
 );
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -121,12 +122,30 @@ def recordings(path: Path) -> tuple[dict[str, Any], ...]:
     return tuple(map(dict, rows))
 
 
-def recording_metadata(path: Path, recording_id: str) -> tuple[dict[str, Any], ...]:
+def recording_metadata(
+    path: Path, recording_id: str, start_ns: int = 0, end_ns: int = 2**63 - 1
+) -> tuple[dict[str, Any], ...]:
     with database(path) as connection:
         rows = connection.execute(
-            "SELECT * FROM metadata WHERE recording_id=? ORDER BY received_ns", (recording_id,)
+            "SELECT * FROM metadata WHERE recording_id=? AND received_ns<=? AND "
+            "(received_ns>=? OR received_ns=(SELECT MAX(received_ns) FROM metadata "
+            "WHERE recording_id=? AND received_ns<=?)) ORDER BY received_ns",
+            (recording_id, end_ns, start_ns, recording_id, start_ns),
         ).fetchall()
     return tuple(map(dict, rows))
+
+
+def bind_destination(path: Path, bucket: str, prefix: str) -> None:
+    if not bucket:
+        return
+    target = dumps({"bucket": bucket, "prefix": prefix})
+    with database(path) as connection:
+        connection.execute("INSERT OR IGNORE INTO settings VALUES ('s3_destination', ?)", (target,))
+        row = connection.execute("SELECT value FROM settings WHERE key='s3_destination'").fetchone()
+        if row["value"] != target:
+            raise ValueError(
+                "archive destination changed; use a new data_dir for another bucket/prefix"
+            )
 
 
 def load_progress(path: Path, recording_id: str) -> tuple[int, dict[str, Book]]:
@@ -199,3 +218,27 @@ def prune_uploaded(path: Path, before_ns: int) -> None:
 
 def frame_row(frame: Frame) -> dict[str, Any]:
     return asdict(frame)
+
+
+def recover_interrupted(path: Path, now_ns: int, monotonic_ns: int) -> None:
+    """An unclosed recording cannot be treated as continuously observed after a crash."""
+    interrupted = tuple(filter(lambda row: row["ended_ns"] is None, recordings(path)))
+
+    def recover(row: dict[str, Any]) -> None:
+        with database(path) as connection:
+            last = connection.execute(
+                "SELECT received_ns FROM frames WHERE recording_id=? ORDER BY idx DESC LIMIT 1",
+                (row["id"],),
+            ).fetchone()
+        start = last["received_ns"] if last else row["started_ns"]
+        append_frame(
+            path,
+            row["id"],
+            "recovery",
+            now_ns,
+            monotonic_ns,
+            dumps({"__control__": "gap", "reason": "interrupted recording", "gap_start_ns": start}),
+        )
+        finish_recording(path, row["id"], now_ns)
+
+    tuple(map(recover, interrupted))

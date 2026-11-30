@@ -22,6 +22,10 @@ def test_protocol_identifiers_are_preserved():
         "outcomes": {"yes": {"positionId": "huge-yes"}, "no": {"positionId": "huge-no"}},
     }
     assert parse_market(modern).asset_ids == ("huge-yes", "huge-no")
+    legacy = {**row(), "version": "v1", "positionIds": ["future-yes", "future-no"]}
+    assert parse_market(legacy).asset_ids == ("asset-yes", "asset-no")
+    modern_arrays = {**legacy, "version": "v2"}
+    assert parse_market(modern_arrays).asset_ids == ("future-yes", "future-no")
 
 
 def test_only_polymarket_urls_are_accepted():

@@ -70,7 +70,12 @@ def decimal(value: Any, *, price: bool = False) -> Decimal:
         raise DecodeError("price/quantity outside allowed range")
     # Never round market data silently to fit an analytics column.
     exponent = result.as_tuple().exponent
-    if len(result.as_tuple().digits) > 38 or not isinstance(exponent, int) or exponent < -18:
+    if (
+        len(result.as_tuple().digits) > 38
+        or not isinstance(exponent, int)
+        or exponent < -18
+        or result.adjusted() >= 20
+    ):
         raise DecodeError("decimal exceeds supported precision")
     return result
 
@@ -131,6 +136,12 @@ def message_events(message: Any) -> tuple[tuple[str, str, dict[str, Any], int | 
             if not isinstance(row, dict) or row.get("side") not in ("BUY", "SELL"):
                 raise DecodeError("invalid book side")
             parse_level(row)
+            tuple(
+                map(
+                    lambda key: decimal(row[key], price=True),
+                    filter(lambda key: key in row, ("best_bid", "best_ask")),
+                )
+            )
             return "change", required_text(row, "asset_id"), row, timestamp
 
         return tuple(map(change, changes))
@@ -140,6 +151,8 @@ def message_events(message: Any) -> tuple[tuple[str, str, dict[str, Any], int | 
         value = decimal(message.get(key), price=True)
         if kind == "tick_size_change" and value == 0:
             raise DecodeError("tick size must be positive")
+        if kind == "last_trade_price" and "size" in message:
+            decimal(message["size"])
         return (("trade" if kind == "last_trade_price" else "tick", asset, message, timestamp),)
     if kind == "market_resolved":
         assets = message.get("assets_ids")
@@ -222,7 +235,9 @@ def apply_event(books: Mapping[str, Book], event: Event) -> dict[str, Book]:
             map(
                 lambda asset: (
                     asset,
-                    replace(
+                    books[asset]
+                    if asset in books and books[asset].resolved
+                    else replace(
                         books.get(asset, Book(asset)),
                         available=False,
                         reason=payload.get("reason", "coverage gap"),
