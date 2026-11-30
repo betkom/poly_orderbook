@@ -1,0 +1,133 @@
+import json
+from dataclasses import replace
+
+import boto3
+import pyarrow.parquet as pq
+import pytest
+from botocore.stub import Stubber
+
+from bookrec import journal
+from bookrec.archive import checksum, local_manifests, safe_path, seal_pending
+from bookrec.config import Config
+from bookrec.domain import book_data, dumps
+from bookrec.s3 import cached_dataset, upload_batch
+
+
+def setup_recording(tmp_path):
+    config = Config(data_dir=tmp_path, checkpoint_seconds=1)
+    journal.initialize(config.journal)
+    journal.start_recording(
+        config.journal,
+        "synthetic",
+        1,
+        (
+            {
+                "market_id": "demo",
+                "slug": "demo",
+                "question": "Synthetic demonstration?",
+                "asset_ids": ["yes", "no"],
+                "outcomes": ["Yes", "No"],
+                "protocol": "demo",
+            },
+        ),
+    )
+    messages = (
+        {
+            "event_type": "book",
+            "asset_id": "yes",
+            "bids": [{"price": "0.4", "size": "10"}],
+            "asks": [{"price": "0.6", "size": "5"}],
+        },
+        {
+            "event_type": "price_change",
+            "timestamp": "1",
+            "price_changes": [{"asset_id": "yes", "price": "0.4", "size": "3", "side": "BUY"}],
+        },
+        {"__control__": "gap", "reason": "test disconnect"},
+        {"event_type": "book", "asset_id": "yes", "bids": [], "asks": []},
+    )
+    tuple(
+        map(
+            lambda pair: journal.append_frame(
+                config.journal,
+                "synthetic",
+                "connection",
+                (pair[0] + 1) * 1_000_000_000,
+                pair[0] * 1_000_000_000,
+                dumps(pair[1]),
+            ),
+            enumerate(messages),
+        )
+    )
+    return config
+
+
+def test_seal_recovery_and_checkpoint_equivalence(tmp_path, monkeypatch):
+    config = setup_recording(tmp_path)
+    original = journal.commit_batch
+    monkeypatch.setattr(
+        journal,
+        "commit_batch",
+        lambda *args: (_ for _ in ()).throw(
+            RuntimeError("simulated crash after files, before SQLite commit")
+        ),
+    )
+    with pytest.raises(RuntimeError):
+        seal_pending(config, force=True, now_ns=5_000_000_000)
+    manifest = local_manifests(config)[0]
+    checksums = dict(map(lambda item: (item[0], item[1]["sha256"]), manifest["files"].items()))
+    monkeypatch.setattr(journal, "commit_batch", original)
+    seal_pending(config, force=True, now_ns=5_000_000_000)
+    assert checksums == dict(
+        map(lambda item: (item[0], item[1]["sha256"]), local_manifests(config)[0]["files"].items())
+    )
+    assert seal_pending(config, force=True, now_ns=6_000_000_000) == ()
+    checkpoint_path = tmp_path / "archive" / manifest["files"]["checkpoints"]["path"]
+    rows = pq.ParquetFile(checkpoint_path).read().to_pylist()
+    expected = journal.load_progress(config.journal, "synthetic")[1]["yes"]
+    assert json.loads(rows[-1]["books_json"])["yes"] == book_data(expected)
+
+
+def test_corrupt_cache_is_not_trusted_and_paths_cannot_escape(tmp_path):
+    config = setup_recording(tmp_path)
+    seal_pending(config, force=True, now_ns=5_000_000_000)
+    manifest = local_manifests(config)[0]
+    path = cached_dataset(config, manifest, "events")
+    path.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="checksum"):
+        cached_dataset(config, manifest, "events")
+    with pytest.raises(ValueError, match="escapes"):
+        safe_path(tmp_path, "../outside")
+
+
+def test_failed_s3_upload_never_publishes_manifest(tmp_path, monkeypatch):
+    config = replace(setup_recording(tmp_path), bucket="synthetic-bucket")
+    seal_pending(config, force=True, now_ns=5_000_000_000)
+    client = boto3.client(
+        "s3", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing"
+    )
+    calls = []
+    monkeypatch.setattr(client, "upload_file", lambda *args, **kwargs: calls.append(args[2]))
+    with Stubber(client) as stubber:
+        stubber.add_client_error("head_object", "ServiceUnavailable", http_status_code=503)
+        with pytest.raises(Exception, match="ServiceUnavailable"):
+            upload_batch(
+                config,
+                client,
+                __import__("pathlib").Path(local_manifests(config)[0]["manifest_path"]),
+            )
+    assert len(calls) == 1
+    assert len(journal.pending_batches(config.journal)) == 1
+
+
+def test_batch_limit_splits_only_at_frame_boundaries(tmp_path):
+    config = replace(setup_recording(tmp_path), batch_bytes=1)
+    seal_pending(config, force=True, now_ns=5_000_000_000)
+    manifests = local_manifests(config)
+    assert len(manifests) == 4
+    assert tuple(map(lambda item: item["start_frame"], manifests)) == (1, 2, 3, 4)
+    assert all(
+        checksum(tmp_path / "archive" / item["files"]["raw"]["path"])
+        == item["files"]["raw"]["sha256"]
+        for item in manifests
+    )
