@@ -12,6 +12,7 @@ from bookrec.domain import (
     metrics,
     normalize,
     safe_normalize,
+    select_events,
 )
 
 
@@ -115,3 +116,8 @@ def test_unknowns_pong_and_round_trip():
     assert normalize(Frame(1, "r", "c", 1, 1, "PONG")) == ()
     assert apply_events({}, normalize(frame({"event_type": "future"}))) == {}
     assert book_data(Book("yes"))["available"] is False
+
+
+def test_lifecycle_broadcasts_are_limited_to_watchlist():
+    events = normalize(frame({"event_type": "market_resolved", "assets_ids": ["yes", "unwatched"]}))
+    assert tuple(map(lambda event: event.asset_id, select_events(events, ("yes",)))) == ("yes",)

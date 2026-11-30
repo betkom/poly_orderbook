@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal, InvalidOperation
 from functools import reduce
@@ -271,6 +271,11 @@ def apply_event(books: Mapping[str, Book], event: Event) -> dict[str, Book]:
 
 def apply_events(books: Mapping[str, Book], events: tuple[Event, ...]) -> dict[str, Book]:
     return reduce(apply_event, events, dict(books))
+
+
+def select_events(events: tuple[Event, ...], assets: Collection[str]) -> tuple[Event, ...]:
+    """Lifecycle broadcasts outside a watchlist must not create phantom books."""
+    return tuple(filter(lambda event: event.asset_id == "*" or event.asset_id in assets, events))
 
 
 def book_data(book: Book) -> dict[str, Any]:

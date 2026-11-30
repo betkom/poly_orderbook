@@ -20,7 +20,16 @@ import pyarrow.parquet as pq
 
 from bookrec import journal
 from bookrec.config import Config
-from bookrec.domain import Book, Event, Frame, apply_events, book_data, dumps, safe_normalize
+from bookrec.domain import (
+    Book,
+    Event,
+    Frame,
+    apply_events,
+    book_data,
+    dumps,
+    safe_normalize,
+    select_events,
+)
 
 SCHEMA_VERSION = 1
 FRAME_SCHEMA = pa.schema(
@@ -124,7 +133,7 @@ def derive(
 
     def advance(state: Derived, pair: tuple[Frame, tuple[Event, ...]]) -> Derived:
         frame, events = pair
-        updated = apply_events(state.books, events)
+        updated = apply_events(state.books, select_events(events, state.books.keys()))
         due = (
             state.last_checkpoint_ns < 0
             or frame.monotonic_ns - state.last_checkpoint_ns >= interval_ns

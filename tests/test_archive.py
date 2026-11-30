@@ -1,3 +1,4 @@
+import io
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -6,13 +7,14 @@ import boto3
 import pyarrow.parquet as pq
 import pytest
 from botocore.exceptions import ClientError
+from botocore.response import StreamingBody
 from botocore.stub import Stubber
 
 from bookrec import journal
 from bookrec.archive import checksum, local_manifests, safe_path, seal_pending, validate_manifest
 from bookrec.config import Config
 from bookrec.domain import book_data, dumps
-from bookrec.s3 import cached_dataset, upload_batch
+from bookrec.s3 import cached_dataset, prune_local, refresh_catalog, upload_batch
 
 
 def setup_recording(tmp_path):
@@ -186,3 +188,64 @@ def test_manifest_validation_rejects_traversal_and_invalid_versions(tmp_path):
                 },
             }
         )
+
+
+def test_remote_catalog_paginates_and_downloads_only_requested_dataset(tmp_path, monkeypatch):
+    source = setup_recording(tmp_path / "source")
+    seal_pending(source, force=True, now_ns=5_000_000_000)
+    manifest = local_manifests(source)[0]
+    path = Path(manifest["manifest_path"])
+    key = "bookrec/" + path.relative_to(source.data_dir / "archive").as_posix()
+    body = path.read_bytes()
+    reader = Config(data_dir=tmp_path / "reader", bucket="synthetic-bucket")
+    client = boto3.client(
+        "s3", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing"
+    )
+    with Stubber(client) as stubber:
+        stubber.add_response(
+            "list_objects_v2",
+            {"IsTruncated": True, "NextContinuationToken": "next", "Contents": [{"Key": key}]},
+            {"Bucket": reader.bucket, "Prefix": "bookrec/manifests/"},
+        )
+        stubber.add_response(
+            "get_object",
+            {"Body": StreamingBody(io.BytesIO(body), len(body))},
+            {"Bucket": reader.bucket, "Key": key},
+        )
+        stubber.add_response(
+            "list_objects_v2",
+            {"IsTruncated": False, "Contents": []},
+            {"Bucket": reader.bucket, "Prefix": "bookrec/manifests/", "ContinuationToken": "next"},
+        )
+        assert refresh_catalog(reader, client) == 1
+        stubber.assert_no_pending_responses()
+    assert not tuple((reader.data_dir / "cache").rglob("*.parquet"))
+    downloaded = []
+
+    def download(bucket, key, filename):
+        downloaded.append(key)
+        Path(filename).write_bytes(
+            (source.data_dir / "archive" / manifest["files"]["events"]["path"]).read_bytes()
+        )
+
+    monkeypatch.setattr(client, "download_file", download)
+    first = cached_dataset(reader, manifest, "events", client)
+    assert cached_dataset(reader, manifest, "events", client) == first
+    assert downloaded == [f"bookrec/{manifest['files']['events']['path']}"]
+
+
+def test_retention_never_deletes_pending_or_local_only_recordings(tmp_path):
+    config = setup_recording(tmp_path)
+    seal_pending(config, force=True, now_ns=5_000_000_000)
+    manifest = local_manifests(config)[0]
+    raw = config.data_dir / "archive" / manifest["files"]["raw"]["path"]
+    later = 10 * 86400 * 1_000_000_000
+    cloud = replace(config, bucket="synthetic-bucket")
+    prune_local(cloud, later)
+    assert raw.exists()
+    journal.mark_uploaded(config.journal, manifest["batch_id"], 1)
+    prune_local(config, later)
+    assert raw.exists()
+    prune_local(cloud, later)
+    assert not raw.exists()
+    assert Path(manifest["manifest_path"]).exists()

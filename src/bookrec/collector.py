@@ -22,7 +22,7 @@ from websockets.exceptions import WebSocketException
 from bookrec import journal
 from bookrec.archive import exclusive_lock, seal_pending
 from bookrec.config import Config
-from bookrec.domain import Book, Event, apply_events, dumps, safe_normalize
+from bookrec.domain import Book, Event, apply_events, dumps, safe_normalize, select_events
 from bookrec.markets import Market, discover, resolve_watchlist
 from bookrec.s3 import prune_local, storage_report, upload_pending
 
@@ -62,15 +62,23 @@ async def persist(
     received_ns: int | None = None,
 ) -> tuple[Event, ...]:
     try:
-        frame = await asyncio.to_thread(
-            journal.append_frame,
-            config.journal,
-            recording_id,
-            connection_id,
-            received_ns if received_ns is not None else time.time_ns(),
-            time.monotonic_ns(),
-            payload,
+        writing = asyncio.create_task(
+            asyncio.to_thread(
+                journal.append_frame,
+                config.journal,
+                recording_id,
+                connection_id,
+                received_ns if received_ns is not None else time.time_ns(),
+                time.monotonic_ns(),
+                payload,
+            )
         )
+        try:
+            frame = await asyncio.shield(writing)
+        except asyncio.CancelledError:
+            # Finish this receipt before a shutdown gap can overtake it in the journal.
+            await writing
+            raise
     except (OSError, sqlite3.Error) as exc:
         raise StorageError("journal write failed; recording stopped") from exc
     return safe_normalize(frame)
@@ -204,6 +212,7 @@ async def run_session(
                 events = await persist(
                     config, recording_id, connection_id, text, received_ns=received
                 )
+                events = select_events(events, state.books.keys())
                 if received - state.last_tick_ns > 30_000_000_000:
                     raise ResyncError("laptop sleep during receive")
                 updated = assess(state.books, events)
@@ -253,7 +262,8 @@ async def collect(
         try:
             await run_session(config, recording_id, connection_id, markets, stop, closed_markets)
         except (OSError, TimeoutError, WebSocketException, ResyncError) as exc:
-            log.warning(dumps({"event": "reconnect", "reason": type(exc).__name__}))
+            reason = str(exc) if isinstance(exc, ResyncError) else type(exc).__name__
+            log.warning(dumps({"event": "reconnect", "reason": reason}))
             attempt = 0 if time.monotonic() - started > 60 else min(attempt + 1, 6)
             await wait_or_stop(stop, random.uniform(0.5, 1) * min(60, 2**attempt))
 
@@ -330,7 +340,7 @@ async def record(config: Config, duration: float | None = None) -> str:
 
         async def deadline() -> None:
             if duration is not None:
-                await asyncio.sleep(duration)
+                await wait_or_stop(stop, duration)
                 stop.set()
             else:
                 await stop.wait()

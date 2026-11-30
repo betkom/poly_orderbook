@@ -1,12 +1,13 @@
 import asyncio
 import json
+import threading
 from dataclasses import replace
 
 import pytest
 from websockets.asyncio.server import serve
 
 from bookrec import collector, journal
-from bookrec.collector import ResyncError, StorageError, assess, check_disk, run_session
+from bookrec.collector import ResyncError, StorageError, assess, check_disk, record, run_session
 from bookrec.config import Config
 from bookrec.domain import Book, Frame, normalize
 from bookrec.markets import Market
@@ -80,3 +81,52 @@ async def test_failed_journal_write_stops_collection(tmp_path, monkeypatch):
     monkeypatch.setattr(journal, "append_frame", fail)
     with pytest.raises(StorageError, match="journal"):
         await collector.persist(Config(data_dir=tmp_path), "r", "c", "PONG")
+
+
+async def test_resolution_finishes_before_requested_duration(tmp_path, monkeypatch):
+    config = Config(data_dir=tmp_path, markets=("example",), min_free_bytes=1)
+    market = Market("1", "example", "Example?", ("yes", "no"), ("Yes", "No"), "test")
+
+    async def resolve(*args):
+        return (market,)
+
+    async def server(socket):
+        await socket.recv()
+        await socket.send(
+            json.dumps({"event_type": "market_resolved", "assets_ids": ["yes", "no"]})
+        )
+        async for message in socket:
+            if message == "PING":
+                await socket.send("PONG")
+
+    monkeypatch.setattr(collector, "resolve_watchlist", resolve)
+    async with serve(server, "127.0.0.1", 0) as listener:
+        monkeypatch.setattr(
+            collector, "STREAM", f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}"
+        )
+        recording_id = await asyncio.wait_for(record(config, duration=60), timeout=5)
+    assert journal.recordings(config.journal)[0]["id"] == recording_id
+    assert journal.recordings(config.journal)[0]["ended_ns"] is not None
+
+
+async def test_cancelled_receipt_finishes_before_shutdown_can_overtake_it(tmp_path, monkeypatch):
+    config = Config(data_dir=tmp_path)
+    journal.initialize(config.journal)
+    original = journal.append_frame
+    entered, released = threading.Event(), threading.Event()
+
+    def delayed(*args):
+        entered.set()
+        assert released.wait(3)
+        return original(*args)
+
+    monkeypatch.setattr(journal, "append_frame", delayed)
+    task = asyncio.create_task(collector.persist(config, "r", "c", "PONG"))
+    assert await asyncio.to_thread(entered.wait, 3)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    released.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(journal.read_frames(config.journal, "r")) == 1
