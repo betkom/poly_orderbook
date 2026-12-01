@@ -55,9 +55,13 @@ The sidebar separates three tasks:
   before you record anything; it is lifetime market P&L, independent of replay dates.
   **Refresh trader rankings** fetches a new snapshot; ordinary interactions cache it for
   60 seconds. The fetch time and coverage are always displayed.
-- **Order book replay**: select a market first, then a recording session and one outcome.
+- **Order book replay**: keeps your market selection from Trader rankings, then lets you
+  choose a recording session and outcome. The selector includes watched markets and local
+  recording sessions, including sessions whose first batch is still being collected.
+  The market question and slug identify the real market being viewed. If history is not
+  ready, the view says so; it never substitutes a demo. **Show synthetic demo** explicitly
+  adds demo data to the selector (enabled initially only when no real markets are known).
   The cumulative depth chart adds shares across price levels for that outcome only.
-  It never combines liquidity across markets. Synthetic demos are labeled explicitly.
 - **Recorder setup**: inspect automatic picks or check manual event links, and copy the
   command to start recording in another terminal. Adding markets never starts collection.
 
@@ -90,7 +94,10 @@ configuration from another location, pass `--config /path/to/config.toml` to the
 Omit `--duration` to collect until Ctrl+C. Keep your laptop running and awake. On shutdown
 the app seals remaining frames into a batch; during collection batches seal every five
 minutes, at 32 MiB of raw payload, or at 20,000 frames, whichever comes first. Replay sees
-sealed batches, not unfinished journal rows. The 2 GiB free-space guard stops ingestion
+sealed batches, not unfinished journal rows. While the first batch is pending, replay
+shows the real market and recording status. Use **Refresh archives** after the recorder
+saves a batch; a recent journal receipt indicates incoming data, not guaranteed connection
+health. The 2 GiB free-space guard stops ingestion
 before exhausting your disk. JSON status messages go to stderr; command results go to stdout.
 
 ## Replay and export

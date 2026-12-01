@@ -16,6 +16,8 @@
 - CLI tests run the demo, list/status, replay, and export as separate subprocesses.
 - Streamlit AppTest checks market-specific books, stepping/seeking, manual setup, category and
   market navigation, P&L measure changes, partial results, and API failure recovery.
+  Replay tests preserve selection across views, distinguish real data from demos, and
+  refresh a collecting market into replay when its first batch becomes available.
 - Position fixtures cover exact-decimal wallet aggregation across both outcomes, OPEN/CLOSED
   cursor pagination, mismatched markets, invalid economics, and incomplete coverage.
 - Automatic-selection fixtures cover category filters, trading eligibility, duplicates,
@@ -26,7 +28,8 @@ orders. Live validation uses the public Polymarket market-data API only.
 
 ## Observed during implementation
 
-- All 55 cases passed after the audit from 61 cases, along with Ruff lint/format and strict
+- The audited suite has 56 cases, including the pending-to-ready real-market replay
+  regression. All passed along with Ruff lint/format and strict
   mypy checks. Selected retained tests also detected eight deliberately injected faults.
 - The source distribution and wheel built successfully; the wheel includes the CLI and UI
   and excludes local recordings and credential files.

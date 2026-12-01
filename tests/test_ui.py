@@ -40,7 +40,7 @@ def test_visual_explorer_loads_steps_and_seeks_into_gap(tmp_path, monkeypatch):
     app.slider[0].set_value(0).run()
     assert not app.exception and not app.error
     assert app.metric[0].value == "0.45"
-    assert not app.warning
+    assert not any("synthetic disconnect" in warning.value for warning in app.warning)
 
 
 def test_event_contract_selection_is_explicit_and_preserves_config(tmp_path, monkeypatch):
@@ -172,6 +172,12 @@ def test_automatic_market_rankings_change_scope_and_show_partial_coverage(tmp_pa
         "Order book replay"
     ).run()
     assert any("No saved recordings" in info.value for info in app.info)
+    assert app.subheader[0].value == second.question
+    assert (
+        next(widget for widget in app.selectbox if widget.label == "Market").value.market_id
+        == second.market_id
+    )
+    assert not app.metric
     assert not app.exception and not app.error
 
 
@@ -212,6 +218,13 @@ def test_rankings_failure_has_context_and_replay_still_works(tmp_path, monkeypat
         "Order book replay"
     ).run()
     assert not app.exception and not app.error
+    assert app.subheader[0].value == "Unavailable market?"
+    assert not app.metric
+    next(widget for widget in app.checkbox if widget.label == "Show synthetic demo").set_value(
+        True
+    ).run()
+    next(widget for widget in app.selectbox if widget.label == "Market").select_index(1).run()
+    assert not app.exception and not app.error
     assert app.metric[0].value == "0.45"
 
 
@@ -223,8 +236,8 @@ def test_replay_filters_session_and_book_by_selected_market(tmp_path, monkeypatc
 
     config = Config(data_dir=tmp_path / "recordings", min_free_bytes=1)
     journal.initialize(config.journal)
-    first = Market("first", "first", "A market?", ("a", "b"), ("Yes", "No"), "synthetic")
-    second = Market("second", "second", "B market?", ("c", "d"), ("Up", "Down"), "synthetic")
+    first = Market("first", "first", "A market?", ("a", "b"), ("Yes", "No"), "v1")
+    second = Market("second", "second", "B market?", ("c", "d"), ("Up", "Down"), "v1")
     journal.start_recording(config.journal, "both", 1, (first.data(), second.data()))
     tuple(
         map(
@@ -263,3 +276,79 @@ def test_replay_filters_session_and_book_by_selected_market(tmp_path, monkeypatc
     assert next(
         widget for widget in app.selectbox if widget.label == "Outcome to replay"
     ).options == ["Up", "Down"]
+
+
+def test_pending_real_market_becomes_replayable_without_demo_fallback(tmp_path, monkeypatch):
+    import time
+
+    import httpx
+
+    from poly_orderbook import journal, markets
+    from poly_orderbook.archive import seal_pending
+    from poly_orderbook.domain import dumps
+    from poly_orderbook.markets import Market
+
+    async def unavailable(client):
+        raise httpx.ConnectError("Metadata temporarily unavailable")
+
+    monkeypatch.setattr(markets, "top_category_markets", unavailable)
+    config = Config(data_dir=tmp_path / "recordings", min_free_bytes=1)
+    create_demo(config)
+    market = Market(
+        "real",
+        "real-market",
+        "Will the real event occur?",
+        ("real-yes", "real-no"),
+        ("Yes", "No"),
+        "v1",
+    )
+    start = time.time_ns() - 2_000_000_000
+    journal.start_recording(config.journal, "active", start, (market.data(),))
+    snapshot = {
+        "event_type": "book",
+        "asset_id": "real-yes",
+        "bids": [{"price": "0.4", "size": "10"}],
+        "asks": [],
+    }
+    change = {
+        "event_type": "price_change",
+        "price_changes": [{"asset_id": "real-yes", "side": "BUY", "price": "0.4", "size": "3"}],
+    }
+    tuple(
+        map(
+            lambda pair: journal.append_frame(
+                config.journal,
+                "active",
+                "connection",
+                start + pair[0] * 1_000_000_000,
+                start + pair[0] * 1_000_000_000,
+                dumps(pair[1]),
+            ),
+            enumerate((snapshot, change)),
+        )
+    )
+    path = tmp_path / "config.toml"
+    path.write_text('data_dir = "recordings"\nauto_select = true\n')
+    monkeypatch.setenv("POLY_ORDERBOOK_CONFIG", str(path))
+    app = AppTest.from_file(str(Path(__file__).parents[1] / "src/poly_orderbook/ui.py"))
+    app.session_state["view"] = "Order book replay"
+    app.run(timeout=30)
+    assert not app.exception and not app.error
+    assert app.subheader[0].value == market.question
+    selector = next(widget for widget in app.selectbox if widget.label == "Market")
+    assert selector.value.market_id == market.market_id
+    assert all("Synthetic example" not in option for option in selector.options)
+    assert any("waiting for the first saved batch" in info.value for info in app.info)
+    assert not app.metric
+    # Simulate the recorder publishing its first batch, then refresh the existing selection.
+    seal_pending(config, force=True, now_ns=time.time_ns())
+    next(widget for widget in app.button if widget.label == "Refresh archives").click().run(
+        timeout=30
+    )
+    assert not app.exception and not app.error
+    assert app.subheader[0].value == market.question
+    assert app.metric[0].value == "0.4"
+    next(widget for widget in app.button if widget.label == "Frame →").click().run()
+    assert app.dataframe[0].value["Size"].tolist() == ["3"]
+    sessions = journal.recordings(config.journal)
+    assert next(session for session in sessions if session["id"] == "active")["ended_ns"] is None

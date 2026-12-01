@@ -33,6 +33,22 @@ class Market:
         return asdict(self)
 
 
+def restore_market(data: dict[str, Any]) -> Market:
+    """Restore saved metadata, including archives written before optional fields existed."""
+    return Market(
+        data["market_id"],
+        data["slug"],
+        data["question"],
+        tuple(data["asset_ids"]),
+        tuple(data["outcomes"]),
+        data["protocol"],
+        data.get("closed", False),
+        data.get("condition_id", ""),
+        data.get("category", ""),
+        data.get("volume_24h", "0"),
+    )
+
+
 def parse_identifier(value: str) -> tuple[str, str | None]:
     if "://" not in value:
         slug, event = value, None

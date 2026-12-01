@@ -25,8 +25,10 @@ from poly_orderbook.markets import (
     WatchlistEntry,
     discover,
     inspect_watchlist,
+    restore_market,
     top_category_markets,
 )
+from poly_orderbook.recordings import recording_sessions
 from poly_orderbook.replay import (
     Point,
     catalog,
@@ -394,22 +396,37 @@ def trader_snapshot(market: Market) -> TraderSnapshot:
 
 def saved_markets(manifests: tuple[dict[str, Any], ...]) -> tuple[Market, ...]:
     markets = {
-        item["market_id"]: Market(
-            item["market_id"],
-            item["slug"],
-            item["question"],
-            tuple(item["asset_ids"]),
-            tuple(item["outcomes"]),
-            item["protocol"],
-            item.get("closed", False),
-            item.get("condition_id", ""),
-            item.get("category", ""),
-            item.get("volume_24h", "0"),
-        )
+        item["market_id"]: restore_market(item)
         for manifest in manifests
         for item in manifest["markets"]
     }
     return tuple(sorted(markets.values(), key=lambda item: item.question))
+
+
+def choose_market(
+    markets: tuple[Market, ...], page: str, labels: dict[str, str] | None = None
+) -> Market:
+    """Keep market identity across pages without carrying a stale dropdown value."""
+    preferred = st.session_state.get("selected_market_id")
+    key = f"market-{page}"
+    if (
+        st.session_state.get("market_picker_page") != page
+        or st.session_state.get(key) not in markets
+    ):
+        st.session_state[key] = next(
+            filter(lambda item: item.market_id == preferred, markets), markets[0]
+        )
+    market = st.selectbox(
+        "Market",
+        markets,
+        key=key,
+        format_func=lambda item: (
+            f"{item.question} · {labels[item.market_id]}" if labels else item.question
+        ),
+    )
+    st.session_state.market_picker_page = page
+    st.session_state.selected_market_id = market.market_id
+    return market
 
 
 def market_table(markets: tuple[Market, ...]) -> None:
@@ -556,7 +573,7 @@ def rankings_page(config: Config, manifests: tuple[dict[str, Any], ...]) -> None
     )
     with st.expander(f"Selected markets ({len(visible)})"):
         market_table(visible)
-    market = st.selectbox("Market", visible, format_func=lambda item: item.question)
+    market = choose_market(visible, "rankings")
     st.subheader(market.question)
     st.caption(
         f"{market.category.title() or 'Selected market'} · "
@@ -580,31 +597,111 @@ def rankings_page(config: Config, manifests: tuple[dict[str, Any], ...]) -> None
         )
 
 
-def replay_page(config: Config, manifests: tuple[dict[str, Any], ...]) -> None:
+def replay_page(config: Config, manifests: tuple[dict[str, Any], ...], path: Path) -> None:
     st.header("Order book replay")
     st.caption(
-        "Saved data · one market and one outcome at a time. "
-        "This view shows orders, not trader profit/loss."
+        "Choose a market to replay its saved order book history. "
+        "New data appears after a batch is saved."
     )
     if st.sidebar.button("Refresh archives", width="stretch"):
         refresh_catalog(config)
         load_window.clear()
         manifests = catalog(config)
-    if not manifests:
+    sessions = recording_sessions(config)
+    archived = saved_markets(manifests)
+    known = tuple(
+        {
+            market.market_id: market
+            for market in archived
+            + tuple(market for session in sessions for market in session.markets)
+        }.values()
+    )
+    try:
+        if config.auto_select:
+            configured = automatic_markets()
+        else:
+            entries = check_watchlist(config.markets) if config.markets else ()
+            configured = tuple(market for entry in entries for market in entry.markets)
+            if any(entry.error for entry in entries):
+                st.warning(
+                    "Some watchlist entries could not be loaded. Saved markets remain available."
+                )
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError):
+        configured = ()
+        st.warning(
+            "Could not refresh the watchlist. Showing markets from local recording metadata."
+        )
+    combined = tuple({market.market_id: market for market in known + configured}.values())
+    real = tuple(filter(lambda market: market.protocol != "synthetic", combined))
+    demos = tuple(filter(lambda market: market.protocol == "synthetic", known))
+    show_demo = st.sidebar.checkbox(
+        "Show synthetic demo",
+        value=not real and not config.auto_select and not config.markets,
+        key="show-synthetic-demo",
+    )
+    choices = real + (demos if show_demo else ())
+    if not choices:
         st.info(
-            "No saved recordings yet. Run `poly_orderbook demo` or start "
-            "`poly_orderbook record`. Archives appear after a batch seals."
+            "No markets available. Check Recorder setup or run `poly_orderbook demo` to try replay."
         )
         return
-    market = st.selectbox(
-        "Market", saved_markets(manifests), format_func=lambda item: item.question
-    )
-    relevant = tuple(
-        filter(
-            lambda item: any(entry["market_id"] == market.market_id for entry in item["markets"]),
-            manifests,
+
+    def matching(market_id: str) -> tuple[dict[str, Any], ...]:
+        return tuple(
+            filter(
+                lambda item: any(entry["market_id"] == market_id for entry in item["markets"]),
+                manifests,
+            )
         )
-    )
+
+    def label(market: Market) -> str:
+        if market.protocol == "synthetic":
+            return "Synthetic demo"
+        return "Saved recording" if matching(market.market_id) else "No saved recording yet"
+
+    market = choose_market(choices, "replay", {item.market_id: label(item) for item in choices})
+    st.subheader(market.question)
+    if market.protocol == "synthetic":
+        st.warning("Synthetic demo data · this recording is a generated example.")
+    else:
+        st.caption(f"Real Polymarket market · {market.slug}")
+    relevant = matching(market.market_id)
+    local_sessions = tuple(filter(lambda session: session.includes(market.market_id), sessions))
+    live = any(session.receiving(time.time_ns()) for session in local_sessions)
+    if not relevant:
+        if live:
+            st.info(
+                "Recording · waiting for the first saved batch for this market. "
+                f"The recorder saves batches about every {config.batch_seconds} seconds. "
+                "Use Refresh archives when the next batch is ready."
+            )
+        elif local_sessions:
+            st.info(
+                "No saved recordings for this market yet. A local session exists but has no "
+                "recent incoming frames. Check the recorder terminal, "
+                "then use Refresh archives when a batch is ready."
+            )
+        else:
+            st.info(
+                "No saved recordings for this market yet. "
+                "Selecting a market does not start its recorder."
+            )
+            st.code(
+                shlex.join(
+                    ("uv", "run", "poly_orderbook", "record", "--config", str(path.resolve()))
+                ),
+                language="bash",
+            )
+            st.caption(
+                "Run the configured watchlist recorder in another terminal, "
+                "then refresh archives after a batch is saved."
+            )
+        return
+    if live:
+        st.caption(
+            "Recording is receiving data · replay shows the saved portion. "
+            "Refresh archives to see newer batches."
+        )
     recordings = tuple(
         sorted(
             set(map(lambda item: item["recording_id"], relevant)),
@@ -658,7 +755,6 @@ def replay_page(config: Config, manifests: tuple[dict[str, Any], ...]) -> None:
         return
     signature = tuple(map(lambda item: item["batch_id"], selected))
     points = load_window(config, recording, asset, start, end, signature)
-    st.subheader(market.question)
     st.caption(
         f"Replaying {metadata['outcomes'][metadata['asset_ids'].index(asset)]} · "
         f"{recording_label(recording)}"
@@ -714,7 +810,7 @@ def main() -> None:
         if page == "Trader rankings":
             rankings_page(config, manifests)
         elif page == "Order book replay":
-            replay_page(config, manifests)
+            replay_page(config, manifests, path)
         else:
             setup_page(config, path)
     except Exception as exc:
