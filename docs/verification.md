@@ -9,7 +9,7 @@
 - Archive tests interrupt a batch after files are written but before cursor commit, verify
   identical checksums after recovery, split batches at frame boundaries, reject corrupt
   files/path traversal, and simulate failed S3 verification without publishing a manifest.
-- Replay tests compare checkpoint seeks with full reduction, retain coverage gaps, verify
+- Replay tests check independent expected book states across batches, retain coverage gaps, verify
   playback timing at all supported speeds, and inspect exported Parquet.
 - A real loopback WebSocket server exercises subscribe, snapshot ingestion, heartbeats,
   resolution, unsubscribe, and closure. Low disk and failed journal writes stop collection.
@@ -26,7 +26,8 @@ orders. Live validation uses the public Polymarket market-data API only.
 
 ## Observed during implementation
 
-- 61 automated tests passed, along with Ruff lint/format checks and strict mypy checks.
+- All 55 cases passed after the audit from 61 cases, along with Ruff lint/format and strict
+  mypy checks. Selected retained tests also detected eight deliberately injected faults.
 - The source distribution and wheel built successfully; the wheel includes the CLI and UI
   and excludes local recordings and credential files.
 - Two bounded live runs received snapshots and price changes and successfully replayed them.

@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 
@@ -25,7 +26,15 @@ os._exit(23)
     result = subprocess.run([sys.executable, "-c", script, str(config.journal)], check=False)
     assert result.returncode == 23
     assert len(journal.read_frames(config.journal, "crash")) == 1
+    seal_pending(config, force=True, now_ns=150)
+    assert replay_at(config, "yes", 100, "crash").available
     journal.recover_interrupted(config.journal, 200, 200)
+    recovered = journal.read_frames(config.journal, "crash")
+    assert json.loads(recovered[-1].payload)["gap_start_ns"] == 100
+    assert journal.recordings(config.journal)[0]["ended_ns"] == 200
+    journal.recover_interrupted(config.journal, 300, 300)
+    assert journal.read_frames(config.journal, "crash") == recovered
+    assert journal.recordings(config.journal)[0]["ended_ns"] == 200
     seal_pending(config, force=True, now_ns=200)
     assert not replay_at(config, "yes", 150, "crash").available
     assert len(journal.read_frames(config.journal, "crash")) == 2

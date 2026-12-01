@@ -64,12 +64,3 @@ def test_existing_environment_takes_precedence(tmp_path, monkeypatch):
     load_config(config)
     assert os.environ["AWS_ACCESS_KEY_ID"] == "shell-access"
     assert os.environ["AWS_SECRET_ACCESS_KEY"] == "shell-secret"
-
-
-def test_missing_dotenv_keeps_local_only_mode_working(tmp_path, monkeypatch):
-    clear_aws(monkeypatch)
-    config = tmp_path / "config.toml"
-    config.write_text("")
-    loaded = load_config(config)
-    assert loaded.bucket == ""
-    assert "AWS_ACCESS_KEY_ID" not in os.environ

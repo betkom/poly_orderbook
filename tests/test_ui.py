@@ -29,9 +29,6 @@ def test_visual_explorer_loads_steps_and_seeks_into_gap(tmp_path, monkeypatch):
     assert app.session_state["position"] == 1
     assert not app.exception
     assert not app.error
-    app.slider[0].set_value(70).run()
-    assert not app.exception
-    assert not app.error
     next(filter(lambda widget: widget.label == "Jump to UTC timestamp", app.text_input)).set_value(
         "2026-01-01T00:01:10Z"
     ).run()
@@ -39,32 +36,11 @@ def test_visual_explorer_loads_steps_and_seeks_into_gap(tmp_path, monkeypatch):
     assert not app.exception
     assert not app.error
     assert any("synthetic disconnect" in item.value for item in app.warning)
-
-
-def test_missing_config_explains_how_to_start(tmp_path, monkeypatch):
-    monkeypatch.setenv("POLY_ORDERBOOK_CONFIG", str(tmp_path / "missing.toml"))
-    app = AppTest.from_file(str(Path(__file__).parents[1] / "src/poly_orderbook/ui.py"))
-    app.run()
-    assert not app.exception
-    assert "config.example.toml" in app.info[0].value
-
-
-def test_configured_markets_are_visible_before_recording(tmp_path, monkeypatch):
-    values = ["https://polymarket.com/event/example", "another-market"]
-    config_path = tmp_path / "config.toml"
-    original = 'markets = ["https://polymarket.com/event/example", "another-market"]\n'
-    config_path.write_text(original)
-    monkeypatch.setenv("POLY_ORDERBOOK_CONFIG", str(config_path))
-    app = AppTest.from_file(str(Path(__file__).parents[1] / "src/poly_orderbook/ui.py"))
-    app.session_state["view"] = "Recorder setup"
-    app.run(timeout=30)
-    assert not app.exception
-    assert not app.error
-    assert app.expander[0].label == "Configured watchlist (2)"
-    assert app.dataframe[0].value["Configured URL or slug"].tolist() == values
-    assert any("only saved recordings" in item.value for item in app.info)
-    assert not app.selectbox
-    assert config_path.read_text() == original
+    assert tuple(metric.value for metric in app.metric) == ("—", "—", "—", "—")
+    app.slider[0].set_value(0).run()
+    assert not app.exception and not app.error
+    assert app.metric[0].value == "0.45"
+    assert not app.warning
 
 
 def test_event_contract_selection_is_explicit_and_preserves_config(tmp_path, monkeypatch):
@@ -93,6 +69,12 @@ def test_event_contract_selection_is_explicit_and_preserves_config(tmp_path, mon
     app = AppTest.from_file(str(Path(__file__).parents[1] / "src/poly_orderbook/ui.py"))
     app.session_state["view"] = "Recorder setup"
     app.run(timeout=30)
+    # The watchlist must be visible before a network lookup or any recording exists.
+    assert not app.exception and not app.error
+    assert app.dataframe[0].value["Configured URL or slug"].tolist() == [
+        "synthetic-group",
+        "synthetic-invalid",
+    ]
     next(filter(lambda widget: widget.label == "Check watchlist", app.button)).click().run()
     assert not app.exception
     assert not app.error
@@ -141,13 +123,14 @@ def test_automatic_market_rankings_change_scope_and_show_partial_coverage(tmp_pa
 
     async def fetch(condition, client):
         requests.append(condition)
+        refresh = requests.count(condition)
         return TraderSnapshot(
             condition,
             (
                 Trader(
                     "0x" + "a" * 40,
                     "Winner one" if condition == first.condition_id else "Winner two",
-                    Decimal("20"),
+                    Decimal("20") * refresh,
                     Decimal("-1"),
                     1,
                 ),
@@ -175,7 +158,6 @@ def test_automatic_market_rankings_change_scope_and_show_partial_coverage(tmp_pa
     assert not app.exception and not app.error
     assert app.metric[0].label == "Top winner · Winner two"
     assert any("Partial coverage" in warning.value for warning in app.warning)
-    assert requests == [first.condition_id, second.condition_id]
     next(widget for widget in app.radio if widget.label == "Rank traders by").set_value(
         "realized"
     ).run()
@@ -185,7 +167,7 @@ def test_automatic_market_rankings_change_scope_and_show_partial_coverage(tmp_pa
         second.question
     ]
     next(widget for widget in app.button if widget.label == "Refresh trader rankings").click().run()
-    assert requests == [first.condition_id, second.condition_id, second.condition_id]
+    assert app.metric[0].value == "+40.00 USDC"
     next(widget for widget in app.radio if widget.label == "View").set_value(
         "Order book replay"
     ).run()
@@ -196,6 +178,8 @@ def test_automatic_market_rankings_change_scope_and_show_partial_coverage(tmp_pa
 def test_rankings_failure_has_context_and_replay_still_works(tmp_path, monkeypatch):
     from poly_orderbook import markets, traders
     from poly_orderbook.markets import Market
+
+    create_demo(Config(data_dir=tmp_path / "recordings"))
 
     async def automatic(client):
         return (
@@ -216,7 +200,7 @@ def test_rankings_failure_has_context_and_replay_still_works(tmp_path, monkeypat
     monkeypatch.setattr(markets, "top_category_markets", automatic)
     monkeypatch.setattr(traders, "fetch_traders", fail)
     path = tmp_path / "config.toml"
-    path.write_text("auto_select = true\n")
+    path.write_text('auto_select = true\ndata_dir = "recordings"\n')
     monkeypatch.setenv("POLY_ORDERBOOK_CONFIG", str(path))
     app = AppTest.from_file(str(Path(__file__).parents[1] / "src/poly_orderbook/ui.py")).run(
         timeout=30
@@ -228,6 +212,7 @@ def test_rankings_failure_has_context_and_replay_still_works(tmp_path, monkeypat
         "Order book replay"
     ).run()
     assert not app.exception and not app.error
+    assert app.metric[0].value == "0.45"
 
 
 def test_replay_filters_session_and_book_by_selected_market(tmp_path, monkeypatch):

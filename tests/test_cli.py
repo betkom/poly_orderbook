@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 
+import pyarrow.parquet as pq
 import pytest
 
 from poly_orderbook.cli import timestamp
@@ -38,7 +39,11 @@ def test_offline_cli_demo_replay_export_and_status(tmp_path):
         "--output",
         str(tmp_path / "export"),
     )
-    assert (tmp_path / "export/events.parquet").exists()
+    rows = pq.ParquetFile(tmp_path / "export/events.parquet").read().to_pylist()
+    assert rows
+    assert {row["asset_id"] for row in rows} == {"demo-yes", "*"}
+    assert min(row["received_ns"] for row in rows) == timestamp(demo["start"])
+    assert max(row["received_ns"] for row in rows) == timestamp(demo["end"])
 
 
 def test_timezone_is_required_and_equivalent_offsets_match():

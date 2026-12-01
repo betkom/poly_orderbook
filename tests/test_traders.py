@@ -29,15 +29,27 @@ def test_wallet_ranking_nets_both_outcomes_and_preserves_decimals():
                 row(realized="100", unrealized="-90"),
                 row(token="no", realized="-30", unrealized="0"),
                 row(OTHER, realized="2.1", unrealized="0.2"),
+                row("0x" + "3" * 40, realized="5", unrealized="0"),
+                row("0x" + "4" * 40, realized="1", unrealized="-31"),
+                row("0x" + "5" * 40, realized="0", unrealized="0"),
+                row("0x" + "6" * 40, realized="5", unrealized="0"),
             ),
         )
     )
     traders = aggregate(positions)
-    assert ranked(traders, "total", True)[0].wallet == OTHER
-    assert ranked(traders, "total", False)[0].total == Decimal("-20")
+    assert tuple(trader.wallet for trader in ranked(traders, "total", True)) == (
+        "0x" + "3" * 40,
+        "0x" + "6" * 40,
+        OTHER,
+    )
+    assert tuple(trader.total for trader in ranked(traders, "total", False)) == (
+        Decimal("-30"),
+        Decimal("-20"),
+    )
+    assert len(ranked(traders, "total", True, limit=2)) == 2
     assert ranked(traders, "realized", True)[0].wallet == WALLET
     assert ranked(traders, "unrealized", False)[0].wallet == WALLET
-    assert traders[0].total == Decimal("2.3")
+    assert next(trader for trader in traders if trader.wallet == OTHER).total == Decimal("2.3")
     with pytest.raises(ValueError, match="double counting"):
         aggregate((positions[0], positions[0]))
 

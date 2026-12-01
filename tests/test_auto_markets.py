@@ -22,10 +22,7 @@ def market(identity, volume=100, **changes):
 
 
 async def test_top_three_per_category_skip_ineligible_and_deduplicate():
-    requests = []
-
     def respond(request):
-        requests.append(request)
         if "/tags/" in request.url.path:
             return httpx.Response(200, json={"id": request.url.path.split("/")[-1]})
         p = request.url.params
@@ -50,7 +47,6 @@ async def test_top_three_per_category_skip_ineligible_and_deduplicate():
     )
     assert tuple(map(lambda item: item.slug, result[:3])) == ("shared", "tech-0", "tech-1")
     assert result[3].slug == "sports-0"
-    assert len(requests) == 6
 
 
 async def test_category_pagination_and_shortfalls():

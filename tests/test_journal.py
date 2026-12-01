@@ -29,19 +29,6 @@ def test_durable_order_and_transactional_progress(tmp_path):
     assert journal.load_progress(path, "r")[0] == second.index
 
 
-def test_crash_recovery_marks_old_recording_unavailable(tmp_path):
-    path = tmp_path / "journal.db"
-    journal.initialize(path)
-    journal.start_recording(path, "r", 1, ())
-    journal.append_frame(path, "r", "c", 10, 10, "PONG")
-    journal.recover_interrupted(path, 100, 100)
-    frames = journal.read_frames(path, "r")
-    assert '"gap_start_ns":10' in frames[-1].payload
-    assert journal.recordings(path)[0]["ended_ns"] == 100
-    journal.recover_interrupted(path, 200, 200)
-    assert len(journal.read_frames(path, "r")) == len(frames)
-
-
 def test_destination_is_bound_before_acknowledging_uploads(tmp_path):
     path = tmp_path / "journal.db"
     journal.initialize(path)

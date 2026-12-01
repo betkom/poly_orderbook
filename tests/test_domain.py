@@ -8,7 +8,6 @@ from poly_orderbook.domain import (
     DecodeError,
     Frame,
     apply_events,
-    book_data,
     metrics,
     normalize,
     safe_normalize,
@@ -112,10 +111,18 @@ def test_batched_event_order_empty_books_tick_and_resolution():
     assert state["no"].resolved
 
 
-def test_unknowns_pong_and_round_trip():
-    assert normalize(Frame(1, "r", "c", 1, 1, "PONG")) == ()
-    assert apply_events({}, normalize(frame({"event_type": "future"}))) == {}
-    assert book_data(Book("yes"))["available"] is False
+def test_heartbeat_and_unknown_events_preserve_book_and_allow_later_updates():
+    original = apply_events({}, normalize(frame(snapshot())))
+    assert normalize(Frame(2, "r", "c", 2, 2, "PONG")) == ()
+    unknown = normalize(frame({"event_type": "future"}, 3))
+    assert tuple(event.kind for event in unknown) == ("unknown",)
+    assert apply_events(original, unknown) == original
+    updated = apply_events(
+        original, normalize(frame([{"event_type": "future"}, change(size="2")], 4))
+    )
+    assert updated["yes"].available
+    assert updated["yes"].bids == ((Decimal("0.4"), Decimal("2")),)
+    assert original["yes"].bids == ((Decimal("0.4"), Decimal("10")),)
 
 
 def test_lifecycle_broadcasts_are_limited_to_watchlist():

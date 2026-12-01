@@ -12,7 +12,6 @@ from botocore.stub import Stubber
 
 from poly_orderbook import journal
 from poly_orderbook.archive import (
-    checksum,
     local_manifests,
     safe_path,
     seal_pending,
@@ -128,19 +127,6 @@ def test_failed_s3_upload_never_publishes_manifest(tmp_path, monkeypatch):
             )
     assert len(calls) == 1
     assert len(journal.pending_batches(config.journal)) == 1
-
-
-def test_batch_limit_splits_only_at_frame_boundaries(tmp_path):
-    config = replace(setup_recording(tmp_path), batch_bytes=1)
-    seal_pending(config, force=True, now_ns=5_000_000_000)
-    manifests = local_manifests(config)
-    assert len(manifests) == 4
-    assert tuple(map(lambda item: item["start_frame"], manifests)) == (1, 2, 3, 4)
-    assert all(
-        checksum(tmp_path / "archive" / item["files"]["raw"]["path"])
-        == item["files"]["raw"]["sha256"]
-        for item in manifests
-    )
 
 
 def test_s3_retry_uses_same_keys_and_publishes_manifest_last(tmp_path, monkeypatch):

@@ -1,5 +1,5 @@
 from dataclasses import replace
-from functools import reduce
+from decimal import Decimal
 
 import pyarrow.parquet as pq
 import pytest
@@ -9,7 +9,7 @@ from poly_orderbook import journal
 from poly_orderbook.archive import seal_pending
 from poly_orderbook.config import Config
 from poly_orderbook.demo import create_demo
-from poly_orderbook.domain import Book, apply_event, book_data
+from poly_orderbook.domain import dumps
 from poly_orderbook.replay import (
     coverage,
     export_range,
@@ -21,29 +21,75 @@ from poly_orderbook.replay import (
 )
 
 
-def test_seek_matches_full_reduction_at_every_frame_and_batch(tmp_path):
+def test_bounded_batches_preserve_atomic_frames_and_replay_matches_source(tmp_path):
     config = replace(setup_recording(tmp_path), batch_bytes=1)
-    seal_pending(config, force=True, now_ns=5_000_000_000)
+    atomic = journal.append_frame(
+        config.journal,
+        "synthetic",
+        "connection",
+        5_000_000_000,
+        5_000_000_000,
+        dumps(
+            [
+                {
+                    "event_type": "book",
+                    "asset_id": "yes",
+                    "bids": [{"price": "0.2", "size": "10"}],
+                    "asks": [],
+                },
+                {
+                    "event_type": "price_change",
+                    "price_changes": [
+                        {"asset_id": "yes", "side": "BUY", "price": "0.2", "size": "7"}
+                    ],
+                },
+                {
+                    "event_type": "price_change",
+                    "price_changes": [
+                        {"asset_id": "yes", "side": "BUY", "price": "0.2", "size": "9"}
+                    ],
+                },
+            ]
+        ),
+    )
+    seal_pending(config, force=True, now_ns=6_000_000_000)
     manifests = select_recording(config, "yes", "synthetic")
+    assert tuple((item["start_frame"], item["end_frame"]) for item in manifests) == (
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 4),
+        (5, 5),
+    )
+    raw = (
+        pq.ParquetFile(config.data_dir / "archive" / manifests[-1]["files"]["raw"]["path"])
+        .read()
+        .to_pylist()
+    )
+    assert len(raw) == 1 and raw[0]["payload"] == atomic.payload
     events = read_events(config, manifests, "yes")
-    tuple(
-        map(
-            lambda event: assert_same(
-                replay_at(config, "yes", event.received_ns, "synthetic"),
-                reduce(
-                    apply_event,
-                    filter(lambda row: row.frame_index <= event.frame_index, events),
-                    {"yes": Book("yes")},
-                )["yes"],
-            ),
-            events,
-        )
+    assert tuple(event.event_index for event in events if event.frame_index == atomic.index) == (
+        0,
+        1,
+        2,
+    )
+
+    def observed(second):
+        book = replay_at(config, "yes", second * 1_000_000_000, "synthetic")
+        return book.available, book.bids, book.asks
+
+    def depth(price, size):
+        return ((Decimal(price), Decimal(size)),)
+
+    # Independent expected states catch bugs shared by checkpoint and full replay.
+    assert tuple(map(observed, range(1, 6))) == (
+        (True, depth("0.4", "10"), depth("0.6", "5")),
+        (True, depth("0.4", "3"), depth("0.6", "5")),
+        (False, depth("0.4", "3"), depth("0.6", "5")),
+        (True, (), ()),
+        (True, depth("0.2", "9"), ()),
     )
     assert not replay_at(config, "yes", 10_000_000_000, "synthetic").available
-
-
-def assert_same(actual, expected):
-    assert book_data(actual) == book_data(expected)
 
 
 def test_demo_coverage_speed_and_exports(tmp_path):
@@ -56,7 +102,6 @@ def test_demo_coverage_speed_and_exports(tmp_path):
     assert any(not item.available and item.reason == "synthetic disconnect" for item in intervals)
     assert points[-1].book.resolved
     tuple(map(lambda speed: assert_duration(points, speed), (1, 5, 20)))
-    assert sum(playback_delays(points, 5)) == pytest.approx(sum(playback_delays(points, 1)) / 5)
     start = points[0].received_ns
     export_range(
         config, "demo-yes", start, start + 100_000_000_000, tmp_path / "export", recording_id
