@@ -23,6 +23,9 @@ class Market:
     outcomes: tuple[str, str]
     protocol: str
     closed: bool = False
+    condition_id: str = ""
+    category: str = ""
+    volume_24h: str = "0"
 
     def data(self) -> dict[str, Any]:
         return asdict(self)
@@ -88,6 +91,8 @@ def parse_market(row: dict[str, Any]) -> Market:
         (labels[0], labels[1]),
         str(row.get("version", "unspecified")),
         bool(row.get("closed", False)),
+        str(row.get("conditionId") or ""),
+        volume_24h=str(row.get("volume24hr") or 0),
     )
 
 
