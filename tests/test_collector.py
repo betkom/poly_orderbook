@@ -106,7 +106,7 @@ async def test_resolution_finishes_before_requested_duration(tmp_path, monkeypat
             if message == "PING":
                 await socket.send("PONG")
 
-    monkeypatch.setattr(collector, "resolve_watchlist", resolve)
+    monkeypatch.setattr(collector, "select_markets", resolve)
     async with serve(server, "127.0.0.1", 0) as listener:
         monkeypatch.setattr(
             collector, "STREAM", f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}"

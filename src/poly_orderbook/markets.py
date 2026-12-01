@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from decimal import Decimal, InvalidOperation
+from functools import reduce
 from typing import Any
 from urllib.parse import urlparse
 
@@ -157,3 +159,94 @@ async def inspect_watchlist(values: tuple[str, ...]) -> tuple[WatchlistEntry, ..
                 )
 
         return tuple(await asyncio.gather(*map(inspect, values)))
+
+
+CATEGORIES = ("tech", "sports", "politics")
+
+
+def eligible_market(row: dict[str, Any], category: str) -> Market | None:
+    if not (
+        row.get("active")
+        and not row.get("closed")
+        and row.get("acceptingOrders")
+        and row.get("enableOrderBook")
+    ):
+        return None
+    try:
+        market = parse_market(row)
+        volume = Decimal(market.volume_24h)
+        if not volume.is_finite() or volume < 0:
+            return None
+        return replace(market, category=category)
+    except (ValueError, KeyError, TypeError, InvalidOperation):
+        # Category listings can contain unsupported nonbinary contracts.
+        return None
+
+
+async def top_category_markets(client: httpx.AsyncClient) -> tuple[Market, ...]:
+    """Pick nine distinct binary contracts, ordered by 24-hour volume in each category.
+
+    Category priority breaks overlapping tags: tech, sports, then politics.
+    Freeze the result at recorder startup; rotation requires a new recording.
+    """
+
+    async def category_markets(category: str, previous: tuple[Market, ...]) -> tuple[Market, ...]:
+        tag = await get_json(client, f"/tags/slug/{category}")
+
+        async def page(offset: int, chosen: tuple[Market, ...]) -> tuple[Market, ...]:
+            response = await client.get(
+                f"{GAMMA}/markets",
+                params={
+                    "tag_id": str(tag["id"]),
+                    "closed": "false",
+                    "active": "true",
+                    "order": "volume24hr",
+                    "ascending": "false",
+                    "limit": "100",
+                    "offset": str(offset),
+                },
+            )
+            response.raise_for_status()
+            rows = response.json()
+            if not isinstance(rows, list):
+                raise ValueError(f"Invalid {category} market listing")
+            candidates = tuple(filter(None, map(lambda row: eligible_market(row, category), rows)))
+
+            def add(result: tuple[Market, ...], market: Market) -> tuple[Market, ...]:
+                existing = previous + result
+                duplicate = any(
+                    item.market_id == market.market_id
+                    or set(item.asset_ids) & set(market.asset_ids)
+                    for item in existing
+                )
+                return result if duplicate or len(result) == 3 else result + (market,)
+
+            selected = reduce(add, candidates, chosen)
+            if len(selected) == 3:
+                return selected
+            if len(rows) < 100 or offset >= 900:
+                raise ValueError(
+                    f"Could not find three distinct tradable binary markets in {category}"
+                )
+            return await page(offset + 100, selected)
+
+        return await page(0, ())
+
+    async def collect(
+        remaining: tuple[str, ...], selected: tuple[Market, ...]
+    ) -> tuple[Market, ...]:
+        if not remaining:
+            return selected
+        group = await category_markets(remaining[0], selected)
+        return await collect(remaining[1:], selected + group)
+
+    async with asyncio.timeout(60):
+        return await collect(CATEGORIES, ())
+
+
+async def select_markets(
+    client: httpx.AsyncClient, values: tuple[str, ...], automatic: bool
+) -> tuple[Market, ...]:
+    return (
+        await top_category_markets(client) if automatic else await resolve_watchlist(client, values)
+    )

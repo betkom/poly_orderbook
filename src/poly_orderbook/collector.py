@@ -23,7 +23,7 @@ from poly_orderbook import journal
 from poly_orderbook.archive import exclusive_lock, seal_pending
 from poly_orderbook.config import Config
 from poly_orderbook.domain import Book, Event, apply_events, dumps, safe_normalize, select_events
-from poly_orderbook.markets import Market, discover, resolve_watchlist
+from poly_orderbook.markets import Market, discover, select_markets
 from poly_orderbook.s3 import prune_local, storage_report, upload_pending
 
 STREAM = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
@@ -273,7 +273,11 @@ async def refresh_metadata(
 ) -> tuple[str, ...]:
     async with httpx.AsyncClient(timeout=20) as client:
         groups = await asyncio.gather(*map(lambda market: discover(client, market.slug), markets))
-    current = tuple(group[0] for group in groups if len(group) == 1)
+    current = tuple(
+        replace(group[0], category=original.category)
+        for original, group in zip(markets, groups, strict=True)
+        if len(group) == 1
+    )
     if len(current) != len(markets):
         raise ValueError("metadata refresh did not resolve watchlist uniquely")
     await asyncio.to_thread(
@@ -327,7 +331,7 @@ async def record(config: Config, duration: float | None = None) -> str:
         journal.initialize(config.journal)
         journal.recover_interrupted(config.journal, time.time_ns(), time.monotonic_ns())
         async with httpx.AsyncClient(timeout=20) as client:
-            markets = await resolve_watchlist(client, config.markets)
+            markets = await select_markets(client, config.markets, config.auto_select)
         recording_id = uuid4().hex
         journal.start_recording(
             config.journal,

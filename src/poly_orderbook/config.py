@@ -22,6 +22,7 @@ class Config:
     batch_seconds: int = 300
     batch_bytes: int = 32 * 1024**2
     checkpoint_seconds: int = 60
+    auto_select: bool = False
 
     @property
     def journal(self) -> Path:
@@ -43,6 +44,7 @@ def load_config(path: Path) -> Config:
         data = tomllib.load(handle)
     allowed = {
         "markets",
+        "auto_select",
         "data_dir",
         "bucket",
         "prefix",
@@ -56,6 +58,9 @@ def load_config(path: Path) -> Config:
         raise ValueError(
             f"unknown configuration fields: {', '.join(sorted(data.keys() - allowed))}"
         )
+    automatic = data.get("auto_select", False)
+    if not isinstance(automatic, bool):
+        raise ValueError("auto_select must be true or false")
     markets = data.get("markets", [])
     if not isinstance(markets, list) or any(
         not isinstance(item, str) or not item for item in markets
@@ -85,4 +90,5 @@ def load_config(path: Path) -> Config:
         positive_int(data, "batch_seconds", defaults.batch_seconds),
         positive_int(data, "batch_bytes", defaults.batch_bytes),
         positive_int(data, "checkpoint_seconds", defaults.checkpoint_seconds),
+        automatic,
     )

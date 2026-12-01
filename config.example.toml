@@ -1,4 +1,7 @@
-# Copy to config.toml (ignored by Git). Select actual market slugs with `poly_orderbook markets`.
+# Copy to config.toml (ignored by Git). No market URLs needed in automatic mode.
+# Pick three tradable contracts per category by 24-hour volume at startup.
+auto_select = true
+# Set auto_select = false to use a manual watchlist instead.
 markets = []
 data_dir = "data"
 
