@@ -163,4 +163,4 @@ uv run python scripts/check_secrets.py --tracked
 
 Tests run offline, including a real local WebSocket server, Streamlit UI interactions,
 CLI exports, process-crash recovery, and AWS request stubs. Loopback networking is required
-for the socket test. CI runs the same checks. See [validation and limitations](docs/verification.md).
+for the socket test. CI runs the same checks.
