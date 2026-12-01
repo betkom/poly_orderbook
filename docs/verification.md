@@ -14,14 +14,19 @@
 - A real loopback WebSocket server exercises subscribe, snapshot ingestion, heartbeats,
   resolution, unsubscribe, and closure. Low disk and failed journal writes stop collection.
 - CLI tests run the demo, list/status, replay, and export as separate subprocesses.
-- Streamlit AppTest runs the explorer, steps and seeks, and checks missing-configuration guidance.
+- Streamlit AppTest checks market-specific books, stepping/seeking, manual setup, category and
+  market navigation, P&L measure changes, partial results, and API failure recovery.
+- Position fixtures cover exact-decimal wallet aggregation across both outcomes, OPEN/CLOSED
+  cursor pagination, mismatched markets, invalid economics, and incomplete coverage.
+- Automatic-selection fixtures cover category filters, trading eligibility, duplicates,
+  pagination, and insufficient eligible markets.
 
 The suite uses synthetic data and AWS stubs; it never requires AWS credentials or sends
 orders. Live validation uses the public Polymarket market-data API only.
 
 ## Observed during implementation
 
-- 41 automated tests passed, along with Ruff lint/format checks and strict mypy checks.
+- 61 automated tests passed, along with Ruff lint/format checks and strict mypy checks.
 - The source distribution and wheel built successfully; the wheel includes the CLI and UI
   and excludes local recordings and credential files.
 - Two bounded live runs received snapshots and price changes and successfully replayed them.
@@ -32,6 +37,11 @@ orders. Live validation uses the public Polymarket market-data API only.
 - Browser inspection confirmed that jumping into the synthetic disconnect hides prices
   and depth and displays the gap. S3 pagination, retries, selective caching, and retention
   were verified with stubs; no real AWS upload was performed.
+
+- A read-only live check on December 1, 2026 selected all nine automatic category contracts.
+  The first tech market returned 200 open/closed positions across 156 wallets; all API pages
+  loaded and both winner and loser rankings were nonempty. Browser inspection confirmed
+  the selected-market scope, P&L measures, leader summaries, and detailed ranking tabs.
 
 ## Longer acceptance session
 

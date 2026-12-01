@@ -14,12 +14,19 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
+import httpx
 import plotly.graph_objects as go
 import streamlit as st
 
 from poly_orderbook.config import Config, load_config
 from poly_orderbook.domain import Book, metrics
-from poly_orderbook.markets import Market, WatchlistEntry, inspect_watchlist
+from poly_orderbook.markets import (
+    Market,
+    WatchlistEntry,
+    discover,
+    inspect_watchlist,
+    top_category_markets,
+)
 from poly_orderbook.replay import (
     Point,
     catalog,
@@ -33,6 +40,7 @@ from poly_orderbook.replay import (
 from poly_orderbook.s3 import refresh_catalog
 from poly_orderbook.timestamps import format_timestamp
 from poly_orderbook.timestamps import parse_timestamp as timestamp
+from poly_orderbook.traders import Trader, TraderSnapshot, fetch_traders, ranked
 
 
 def utc(ns: int) -> datetime:
@@ -179,6 +187,9 @@ def draw_book(book: Book) -> None:
         st.caption("Recorded coverage · exchange completeness cannot be guaranteed")
     left, right = st.columns([2, 1])
     with left:
+        st.caption(
+            "One outcome only · cumulative contracts add the shares at successive price levels."
+        )
         st.plotly_chart(depth_chart(book), width="stretch")
     with right:
         st.caption("Top 20 levels · exact decimal values")
@@ -295,7 +306,7 @@ def configured_watchlist(config: Config, path: Path) -> None:
             width="stretch",
         )
         st.info(
-            "These entries configure the recorder. The replay market selector below "
+            "These entries configure the recorder. The replay market selector "
             "contains only saved recordings; adding a URL does not start recording."
         )
         if st.session_state.get("checked_values") != config.markets:
@@ -354,76 +365,362 @@ def configured_watchlist(config: Config, path: Path) -> None:
         )
 
 
-def main() -> None:
-    st.set_page_config(page_title="poly_orderbook · Replay", layout="wide")
-    st.title("poly_orderbook")
-    st.caption("ORDER BOOK RECORDER / REPLAY WORKBENCH")
-    path = Path(os.environ.get("POLY_ORDERBOOK_CONFIG", "config.toml"))
-    if not path.exists():
+@st.cache_data(ttl=300, show_spinner="Finding top markets by 24-hour volume…")
+def automatic_markets() -> tuple[Market, ...]:
+    async def load() -> tuple[Market, ...]:
+        async with httpx.AsyncClient(timeout=20) as client:
+            return await top_category_markets(client)
+
+    return asyncio.run(load())
+
+
+@st.cache_data(ttl=60, max_entries=20, show_spinner="Loading open and closed trader positions…")
+def trader_snapshot(market: Market) -> TraderSnapshot:
+    async def load() -> TraderSnapshot:
+        async with httpx.AsyncClient(timeout=20) as client:
+            condition = market.condition_id
+            if not condition:
+                matches = await discover(client, market.slug)
+                matching = next(
+                    filter(lambda item: item.market_id == market.market_id, matches), None
+                )
+                if matching is None:
+                    raise ValueError("Could not resolve this recorded market")
+                condition = matching.condition_id
+            return await fetch_traders(condition, client)
+
+    return asyncio.run(load())
+
+
+def saved_markets(manifests: tuple[dict[str, Any], ...]) -> tuple[Market, ...]:
+    markets = {
+        item["market_id"]: Market(
+            item["market_id"],
+            item["slug"],
+            item["question"],
+            tuple(item["asset_ids"]),
+            tuple(item["outcomes"]),
+            item["protocol"],
+            item.get("closed", False),
+            item.get("condition_id", ""),
+            item.get("category", ""),
+            item.get("volume_24h", "0"),
+        )
+        for manifest in manifests
+        for item in manifest["markets"]
+    }
+    return tuple(sorted(markets.values(), key=lambda item: item.question))
+
+
+def market_table(markets: tuple[Market, ...]) -> None:
+    st.dataframe(
+        list(
+            map(
+                lambda market: {
+                    "Category": market.category.title() or "Manual",
+                    "Market": market.question,
+                    "24h volume (USDC)": float(market.volume_24h),
+                },
+                markets,
+            )
+        ),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "24h volume (USDC)": st.column_config.NumberColumn(format="dollar"),
+        },
+    )
+
+
+def draw_traders(snapshot: TraderSnapshot) -> None:
+    st.caption(
+        f"Public position data · fetched {snapshot.fetched_at} · "
+        f"{len(snapshot.traders):,} wallets · {snapshot.position_count:,} positions"
+    )
+    if not snapshot.complete:
+        st.warning(
+            "Partial coverage: reached the limit of 20 pages per position status. "
+            "Totals use fetched positions only; a wallet's other outcome may be missing. "
+            "Its profit/loss and rank can change when all positions are included."
+        )
+    else:
+        st.caption("All available API pages loaded · includes open and exited positions.")
+    st.caption("Lifetime profit/loss · this market only · both outcomes · USDC")
+    metric = st.radio(
+        "Rank traders by",
+        ("total", "realized", "unrealized"),
+        horizontal=True,
+        format_func=lambda value: {
+            "total": "Total P&L",
+            "realized": "Realized P&L",
+            "unrealized": "Unrealized P&L",
+        }[value],
+    )
+
+    winners = ranked(snapshot.traders, metric, True)
+    losers = ranked(snapshot.traders, metric, False)
+
+    def leader_metric(traders: tuple[Trader, ...], label: str, column: Any) -> None:
+        if traders:
+            leader = traders[0]
+            name = leader.name or f"{leader.wallet[:8]}…{leader.wallet[-4:]}"
+            column.metric(f"{label} · {name}", f"{getattr(leader, metric):+,.2f} USDC")
+        else:
+            column.metric(label, "—")
+
+    left, right = st.columns(2)
+    leader_metric(winners, "Top winner", left)
+    leader_metric(losers, "Top loser", right)
+
+    def leaderboard(traders: tuple[Trader, ...], winners: bool, tab: Any) -> None:
+        with tab:
+            if not traders:
+                st.info("No positive P&L found." if winners else "No negative P&L found.")
+                return
+
+            def row(pair: tuple[int, Trader]) -> dict[str, Any]:
+                index, trader = pair
+                return {
+                    "Rank": index,
+                    "Trader": trader.name or f"{trader.wallet[:8]}…{trader.wallet[-4:]}",
+                    "Total": float(trader.total),
+                    "Realized": float(trader.realized),
+                    "Unrealized": float(trader.unrealized),
+                    "Wallet": f"https://polymarket.com/profile/{trader.wallet}",
+                }
+
+            st.dataframe(
+                list(map(row, enumerate(traders, 1))),
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Total": st.column_config.NumberColumn("Total (USDC)", format="%+.2f"),
+                    "Realized": st.column_config.NumberColumn("Realized (USDC)", format="%+.2f"),
+                    "Unrealized": st.column_config.NumberColumn(
+                        "Unrealized (USDC)", format="%+.2f"
+                    ),
+                    "Wallet": st.column_config.LinkColumn(display_text="View wallet"),
+                },
+            )
+
+    winner_tab, loser_tab = st.tabs(("Top 10 winners", "Top 10 losers"))
+    leaderboard(winners, True, winner_tab)
+    leaderboard(losers, False, loser_tab)
+    with st.expander("How profit/loss is calculated"):
+        st.write(
+            "Realized = profit/loss already booked. Unrealized = value of remaining holdings "
+            "minus their entry cost. Total = realized + unrealized. These are API-reported "
+            "economics for the lifetime of each position, independent of replay dates."
+        )
+        st.write(
+            "Wallets are ranked separately; multiple wallets may belong to one person. "
+            "API indexing and live pagination can lag or change. All pages loaded means "
+            "currently servable API positions; it does not guarantee complete on-chain accounting."
+        )
+
+
+def rankings_page(config: Config, manifests: tuple[dict[str, Any], ...]) -> None:
+    st.header("Trader rankings")
+    if config.auto_select:
+        st.caption("Automatically selected · top 3 in Tech, Sports and Politics by 24-hour volume.")
+        if st.sidebar.button("Refresh market selection"):
+            automatic_markets.clear()
+        markets = automatic_markets()
+    else:
+        entries = check_watchlist(config.markets) if config.markets else ()
+        tuple(
+            map(
+                lambda entry: (
+                    st.warning(f"Could not load watchlist entry: {entry.identifier}")
+                    if entry.error
+                    else None
+                ),
+                entries,
+            )
+        )
+        markets = tuple(
+            {market.market_id: market for entry in entries for market in entry.markets}.values()
+        )
+        markets = markets or saved_markets(manifests)
+    if not markets:
+        st.info("Choose automatic selection in Recorder setup, or configure market slugs.")
+        return
+    categories = tuple(dict.fromkeys(map(lambda item: item.category or "manual", markets)))
+    category = st.sidebar.selectbox(
+        "Category",
+        ("all",) + categories,
+        format_func=lambda value: "All categories" if value == "all" else value.title(),
+    )
+    visible = tuple(
+        filter(lambda item: category == "all" or (item.category or "manual") == category, markets)
+    )
+    with st.expander(f"Selected markets ({len(visible)})"):
+        market_table(visible)
+    market = st.selectbox("Market", visible, format_func=lambda item: item.question)
+    st.subheader(market.question)
+    st.caption(
+        f"{market.category.title() or 'Selected market'} · "
+        f"{'Closed' if market.closed else 'Open'} · one market, both outcomes"
+    )
+    if market.protocol == "synthetic":
         st.info(
-            "Copy config.example.toml to config.toml, then run `poly_orderbook demo` "
-            "to explore synthetic data."
+            "This is synthetic order book data. "
+            "Trader profit/loss is available only for real Polymarket markets."
         )
         return
+    if st.button("Refresh trader rankings"):
+        trader_snapshot.clear()
     try:
-        config = load_config(path)
-        configured_watchlist(config, path)
-        if st.sidebar.button("Refresh archives", width="stretch"):
-            refresh_catalog(config)
-            st.cache_data.clear()
+        draw_traders(trader_snapshot(market))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError) as exc:
+        detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        st.error(
+            f"Could not load trader rankings: {detail}. Try refreshing. "
+            "Saved order book replay remains available."
+        )
+
+
+def replay_page(config: Config, manifests: tuple[dict[str, Any], ...]) -> None:
+    st.header("Order book replay")
+    st.caption(
+        "Saved data · one market and one outcome at a time. "
+        "This view shows orders, not trader profit/loss."
+    )
+    if st.sidebar.button("Refresh archives", width="stretch"):
+        refresh_catalog(config)
+        load_window.clear()
         manifests = catalog(config)
-        if not manifests:
-            st.info(
-                "No committed batches yet. Run `poly_orderbook demo` "
-                "or start `poly_orderbook record`."
-            )
-            return
-        st.caption("Replay saved recordings")
-        recordings = tuple(dict.fromkeys(map(lambda item: item["recording_id"], manifests)))
-        recording = st.sidebar.selectbox("Recording", recordings)
-        selected = tuple(filter(lambda item: item["recording_id"] == recording, manifests))
-        markets = selected[0]["markets"]
-        market = st.sidebar.selectbox(
-            "Recorded market", markets, format_func=lambda item: item["question"]
+    if not manifests:
+        st.info(
+            "No saved recordings yet. Run `poly_orderbook demo` or start "
+            "`poly_orderbook record`. Archives appear after a batch seals."
         )
-        asset = st.sidebar.selectbox(
-            "Outcome",
-            market["asset_ids"],
-            format_func=lambda item: market["outcomes"][market["asset_ids"].index(item)],
+        return
+    market = st.selectbox(
+        "Market", saved_markets(manifests), format_func=lambda item: item.question
+    )
+    relevant = tuple(
+        filter(
+            lambda item: any(entry["market_id"] == market.market_id for entry in item["markets"]),
+            manifests,
         )
-        first = min(map(lambda item: item["start_ns"], selected))
-        last = max(map(lambda item: item["end_ns"], selected))
-        identity = (recording, asset)
-        if st.session_state.get("identity") != identity:
-            st.session_state.identity = identity
-            st.session_state.position = 0
-            st.session_state.playing = False
-        start_text = st.sidebar.text_input(
+    )
+    recordings = tuple(
+        sorted(
+            set(map(lambda item: item["recording_id"], relevant)),
+            key=lambda recording: max(
+                item["end_ns"] for item in relevant if item["recording_id"] == recording
+            ),
+            reverse=True,
+        )
+    )
+
+    def recording_label(recording: str) -> str:
+        batches = tuple(filter(lambda item: item["recording_id"] == recording, relevant))
+        first = utc(min(map(lambda item: item["start_ns"], batches)))
+        last = utc(max(map(lambda item: item["end_ns"], batches)))
+        label = "Synthetic demo" if market.protocol == "synthetic" else "Recorded"
+        return (
+            f"{label} · {first:%Y-%m-%d %H:%M:%S}–{last:%Y-%m-%d %H:%M:%S} UTC "
+            f"· session {recordings.index(recording) + 1}"
+        )
+
+    recording = st.sidebar.selectbox("Recording session", recordings, format_func=recording_label)
+    selected = tuple(filter(lambda item: item["recording_id"] == recording, relevant))
+    metadata = next(
+        filter(lambda item: item["market_id"] == market.market_id, selected[0]["markets"])
+    )
+    asset = st.sidebar.selectbox(
+        "Outcome to replay",
+        metadata["asset_ids"],
+        format_func=lambda item: metadata["outcomes"][metadata["asset_ids"].index(item)],
+    )
+    first = min(map(lambda item: item["start_ns"], selected))
+    last = max(map(lambda item: item["end_ns"], selected))
+    identity = (recording, asset)
+    if st.session_state.get("identity") != identity:
+        st.session_state.identity = identity
+        st.session_state.position = 0
+        st.session_state.playing = False
+    with st.sidebar.expander("Replay time window", expanded=True):
+        start_text = st.text_input(
             "Window start (UTC)",
             format_timestamp(max(first, last - 300_000_000_000)),
             key=f"start-{recording}",
         )
-        end_text = st.sidebar.text_input(
-            "Window end (UTC)", format_timestamp(last), key=f"end-{recording}"
+        end_text = st.text_input("Window end (UTC)", format_timestamp(last), key=f"end-{recording}")
+    start, end = timestamp(start_text), timestamp(end_text)
+    if end < start or end - start > 3600_000_000_000:
+        st.warning("Choose a window between zero and 60 minutes.")
+        return
+    if start < first or end > last:
+        st.warning("Choose a window within the committed recording's start and end times.")
+        return
+    signature = tuple(map(lambda item: item["batch_id"], selected))
+    points = load_window(config, recording, asset, start, end, signature)
+    st.subheader(market.question)
+    st.caption(
+        f"Replaying {metadata['outcomes'][metadata['asset_ids'].index(asset)]} · "
+        f"{recording_label(recording)}"
+    )
+    explorer(points)
+
+
+def setup_page(config: Config, path: Path) -> None:
+    st.header("Recorder setup")
+    if config.auto_select:
+        st.success("Automatic selection enabled: 3 Tech + 3 Sports + 3 Politics markets.")
+        st.caption(
+            "The recorder picks distinct tradable binary contracts by 24-hour volume at startup. "
+            "It keeps them fixed until the next recording; closed contracts stop receiving data. "
+            "The current top markets can change between sessions."
         )
-        start, end = timestamp(start_text), timestamp(end_text)
-        if end < start or end - start > 3600_000_000_000:
-            st.warning("Choose a window between zero and 60 minutes.")
-            return
-        if start < first or end > last:
-            st.warning("Choose a window within the committed recording's start and end times.")
-            return
-        signature = tuple(map(lambda item: item["batch_id"], selected))
-        points = load_window(config, recording, asset, start, end, signature)
-        st.subheader(market["question"])
-        st.sidebar.caption(
-            "Archives appear after batches seal, at most every five minutes while collecting."
+        market_table(automatic_markets())
+        st.code(
+            shlex.join(("uv", "run", "poly_orderbook", "record", "--config", str(path.resolve()))),
+            language="bash",
         )
-        explorer(points)
+        st.caption(
+            "Run this command in another terminal to start recording. "
+            "Manual market URLs are ignored while automatic selection is enabled."
+        )
+    else:
+        st.info(
+            "For automatic picks, set auto_select = true in config.toml. No market URLs needed."
+        )
+        configured_watchlist(config, path)
+
+
+def main() -> None:
+    st.set_page_config(page_title="poly_orderbook", layout="wide")
+    st.sidebar.markdown("**poly_orderbook**")
+    path = Path(os.environ.get("POLY_ORDERBOOK_CONFIG", "config.toml"))
+    if not path.exists():
+        st.info(
+            "Copy config.example.toml to config.toml, "
+            "then run `poly_orderbook demo` to explore synthetic data."
+        )
+        return
+    try:
+        config = load_config(path)
+        pages = ("Trader rankings", "Order book replay", "Recorder setup")
+        default = 0 if config.auto_select or config.markets else 1
+        page = st.sidebar.radio("View", pages, index=default, key="view")
+        manifests = (
+            catalog(config)
+            if page == "Order book replay" or (page == "Trader rankings" and not config.auto_select)
+            else ()
+        )
+        if page == "Trader rankings":
+            rankings_page(config, manifests)
+        elif page == "Order book replay":
+            replay_page(config, manifests)
+        else:
+            setup_page(config, path)
     except Exception as exc:
         st.error(
-            f"Could not load recording ({type(exc).__name__}). "
-            "Check config or run `poly_orderbook sync`."
+            f"Could not load this view ({type(exc).__name__}). Check config or try refreshing. "
+            "Saved recordings can be opened from Order book replay."
         )
 
 

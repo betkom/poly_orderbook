@@ -90,11 +90,16 @@ async def test_failed_journal_write_stops_collection(tmp_path, monkeypatch):
         await collector.persist(Config(data_dir=tmp_path), "r", "c", "PONG")
 
 
-async def test_resolution_finishes_before_requested_duration(tmp_path, monkeypatch):
-    config = Config(data_dir=tmp_path, markets=("example",), min_free_bytes=1)
+@pytest.mark.parametrize("automatic", (False, True))
+async def test_resolution_finishes_before_requested_duration(tmp_path, monkeypatch, automatic):
+    config = Config(
+        data_dir=tmp_path, markets=("example",), min_free_bytes=1, auto_select=automatic
+    )
     market = Market("1", "example", "Example?", ("yes", "no"), ("Yes", "No"), "test")
 
-    async def resolve(*args):
+    async def resolve(client, values, selected_automatically):
+        assert values == config.markets
+        assert selected_automatically is automatic
         return (market,)
 
     async def server(socket):

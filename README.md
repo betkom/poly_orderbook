@@ -27,13 +27,18 @@ and credential files are ignored by Git.
 
 ## Record real markets
 
-```sh
-uv run poly_orderbook markets https://polymarket.com/event/YOUR-EVENT-SLUG
+Automatic selection is enabled in `config.example.toml`:
+
+```toml
+auto_select = true
 ```
 
-This lists market slugs and their two outcome asset IDs. Put **specific market slugs** in
-the `markets` array in `config.toml` (up to 10). An event containing several markets must
-be narrowed to a market; the app will not silently subscribe to all of them.
+No market URLs are required. At startup the recorder picks **three distinct, open,
+order-book-enabled binary contracts each in Tech, Sports and Politics**, ordered by
+Polymarket's 24-hour volume. A contract tagged in multiple categories goes to the first
+category in that order; the next eligible contract fills the other category's slot.
+Selections stay fixed during a recording. Restart the recorder to choose a new set;
+markets that close during a session are not automatically replaced.
 
 ```sh
 uv run poly_orderbook record --duration 120
@@ -42,12 +47,42 @@ uv run poly_orderbook status
 uv run poly_orderbook ui
 ```
 
-The UI shows your configured watchlist even before any data is recorded. Click **Check
-watchlist** to resolve event links and select individual open contracts. Multi-contract
-links need explicit choices; the UI provides a `markets = [...]` snippet to copy into
-`config.toml` without overwriting your file. The **Recorded market** selector shows only
-saved recordings. Adding URLs does not start the collector; run `record` in another terminal
-and refresh archives after a batch seals (or stop recording to seal immediately).
+The sidebar separates three tasks:
+
+- **Trader rankings**: choose a category and market, then see top winning and losing
+  wallets in that market. Rank by total, realized, or unrealized P&L in USDC. Both outcomes
+  and exited positions are combined per wallet. This uses the public Data API and works
+  before you record anything; it is lifetime market P&L, independent of replay dates.
+  **Refresh trader rankings** fetches a new snapshot; ordinary interactions cache it for
+  60 seconds. The fetch time and coverage are always displayed.
+- **Order book replay**: select a market first, then a recording session and one outcome.
+  The cumulative depth chart adds shares across price levels for that outcome only.
+  It never combines liquidity across markets. Synthetic demos are labeled explicitly.
+- **Recorder setup**: inspect automatic picks or check manual event links, and copy the
+  command to start recording in another terminal. Adding markets never starts collection.
+
+The current automatic selection is cached for five minutes in the UI; **Refresh market
+selection** updates it immediately. The recorder independently applies the same selection
+rule when it starts, so its fixed selection can differ from a later set of top markets.
+Use **Order book replay** to inspect the markets actually saved in each session.
+
+For a manual watchlist, set `auto_select = false`, then resolve event URLs:
+
+```sh
+uv run poly_orderbook markets https://polymarket.com/event/YOUR-EVENT-SLUG
+```
+
+Put specific market slugs in `markets = [...]` in `config.toml` (up to 10). **Recorder setup →
+Check watchlist** resolves event links and provides an explicit contract-selection snippet.
+Automatic mode ignores this manual array without deleting it.
+
+Trader rankings load up to 20 cursor pages of 1,000 positions for each of OPEN and CLOSED.
+If either limit is reached, the UI marks the results **partial**. Totals then use only
+fetched positions; a wallet's other outcome may be missing, so even its profit/loss sign
+and rank can change. API pages are not a transactional snapshot and indexing can lag.
+Duplicate wallet/token rows fail visibly instead of double counting. “All pages loaded”
+means the API's currently servable positions, not a verified on-chain accounting ledger.
+No trader snapshot is archived with the order book, so historical P&L replay is not supported.
 
 Configuration currently uses TOML (`config.toml`), not YAML (`config.yml`). To load a
 configuration from another location, pass `--config /path/to/config.toml` to the command.

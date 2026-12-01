@@ -95,8 +95,43 @@ Local archived files are eligible after seven days only if uploaded; remote copi
 manifests remain. Replay downloads relevant datasets and verifies checksums. Download caches
 expire after seven days without use. Without S3, no recording data is automatically removed.
 
+## 8. Market identity separates price data from trader economics
+
+The order book says how many shares are available at each price. It does not say which
+wallet owns an order or how much that wallet paid. Trader profit/loss therefore comes
+from Polymarket's public positions API, using the market's on-chain **condition ID**.
+This is different from Gamma's market ID and either outcome's token ID. New recordings
+preserve the condition ID; older recordings resolve it from their market slug when needed.
+
+A wallet may hold both Yes and No, or have sold its position already. We fetch OPEN and
+CLOSED pages and add each wallet's realized and unrealized amounts across its outcome
+positions **before** ranking it. Sorting individual positions first would mistake a
+winning side for a winning wallet. Decimal arithmetic preserves supplied money values;
+conversion to floats happens only in display tables. API economics are displayed as
+reported, without subtracting fees a second time.
+
+Fetching positions is an I/O effect; parsing, grouping, summing, and ranking are pure
+functions over frozen data. Repeated cursors, mismatched market IDs, invalid amounts, and
+duplicate wallet/token pairs fail visibly. Request/page bounds keep the UI responsive;
+a truncated fetch is labeled partial instead of claiming an exchange-wide leaderboard.
+The snapshot is cached in memory, separate from immutable historical order book archives.
+
+## 9. Automatic selection uses an explicit, repeatable rule
+
+“Top” means highest 24-hour volume among tradable binary contracts, not forecast quality
+or trader profit. Polymarket's category tags supply membership. We request descending
+volume pages, filter unsupported/closed/nontrading contracts, and use `reduce` to retain
+three distinct markets in each category. Cross-category duplicates go to Tech, then
+Sports, then Politics; the later category takes its next eligible contract.
+
+The recorder resolves its nine contracts once at startup. Keeping a fixed watchlist
+avoids mixing changing populations in one recording. The UI can refresh current leaders
+independently; recorded market navigation always uses the actual archive metadata.
+
 ## Source contracts
 
 - [Polymarket WebSocket specification](https://docs.polymarket.com/asyncapi.json)
 - [Market discovery and protocol identifiers](https://docs.polymarket.com/market-data/discover-markets)
 - [Python sqlite3 transactions](https://docs.python.org/3/library/sqlite3.html)
+- [Public positions and pagination schema](https://data-api.polymarket.com/v2/openapi.json)
+- [Gamma markets filtering and ordering](https://docs.polymarket.com/api-reference/markets/list-markets)
